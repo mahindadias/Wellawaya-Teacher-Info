@@ -206,11 +206,12 @@ def load_sheet_data():
 
     t_vals = ws_t.get_all_values()
     if len(t_vals) > 1:
-        df_t = pd.DataFrame(t_vals[1:], columns=t_vals[0])
+        header = [h.strip() for h in t_vals[0]]
+        df_t = pd.DataFrame(t_vals[1:], columns=header)
         for c in TEACHER_COLS:
             if c not in df_t.columns:
                 df_t[c] = ""
-        df_t = df_t[TEACHER_COLS]
+        df_t = df_t[TEACHER_COLS].fillna("").astype(str)
     else:
         if not t_vals:
             ws_t.update("A1", [TEACHER_COLS])
@@ -224,11 +225,11 @@ def load_sheet_data():
 
     s_vals = ws_s.get_all_values()
     if len(s_vals) > 1:
-        df_s = pd.DataFrame(s_vals[1:], columns=s_vals[0])
+        df_s = pd.DataFrame(s_vals[1:], columns=[h.strip() for h in s_vals[0]])
         for c in ["Division", "School", "Census_No"]:
             if c not in df_s.columns:
                 df_s[c] = ""
-        df_s = df_s[["Division", "School", "Census_No"]]
+        df_s = df_s[["Division", "School", "Census_No"]].fillna("").astype(str)
     else:
         df_s = pd.DataFrame(columns=["Division", "School", "Census_No"])
 
@@ -240,7 +241,7 @@ def load_sheet_data():
     l_vals = ws_l.get_all_values()
     lists_dict = {k: list(v) for k, v in DEFAULT_LISTS.items()}
     if len(l_vals) > 1 and "Divisions" in l_vals[0]:
-        df_l = pd.DataFrame(l_vals[1:], columns=l_vals[0])
+        df_l = pd.DataFrame(l_vals[1:], columns=[h.strip() for h in l_vals[0]])
         for k in DEFAULT_LISTS:
             if k in df_l.columns:
                 vals = [x.strip() for x in df_l[k].tolist() if x.strip()]
@@ -255,14 +256,22 @@ def load_sheet_data():
     return df_t, df_s, lists_dict
 
 
+def ensure_sheet_capacity(ws, rows_needed, cols_needed):
+    if ws.row_count < rows_needed:
+        ws.add_rows(rows_needed - ws.row_count + 200)
+    if ws.col_count < cols_needed:
+        ws.add_cols(cols_needed - ws.col_count + 5)
+
+
 def save_lists(lists_dict, update_session=True):
     sh = get_sheet()
     ws_l = sh.worksheet("Lists")
     keys = ["Divisions", "Subjects", "Qualifications", "Transfer_Types"]
     max_len = max(len(lists_dict[k]) for k in keys)
     rows = [keys] + [[lists_dict[k][i] if i < len(lists_dict[k]) else "" for k in keys] for i in range(max_len)]
+    ensure_sheet_capacity(ws_l, len(rows) + 5, len(keys))
     ws_l.clear()
-    ws_l.update("A1", rows)
+    ws_l.update("A1", rows, value_input_option="USER_ENTERED")
     if update_session:
         st.session_state["lists_dict"] = lists_dict
 
@@ -275,8 +284,9 @@ def save_teachers(df_t):
             df_t[c] = ""
     df_clean = df_t[TEACHER_COLS].fillna("").astype(str)
     rows = [TEACHER_COLS] + df_clean.values.tolist()
+    ensure_sheet_capacity(ws_t, len(rows) + 5, len(TEACHER_COLS))
     ws_t.clear()
-    ws_t.update("A1", rows)
+    ws_t.update("A1", rows, value_input_option="USER_ENTERED")
     st.session_state["df_teachers"] = df_clean.copy()
 
 
@@ -285,8 +295,9 @@ def save_schools(df_s):
     ws_s = sh.worksheet("Schools")
     df_clean = df_s[["Division", "School", "Census_No"]].fillna("").astype(str)
     rows = [["Division", "School", "Census_No"]] + df_clean.values.tolist()
+    ensure_sheet_capacity(ws_s, len(rows) + 5, 3)
     ws_s.clear()
-    ws_s.update("A1", rows)
+    ws_s.update("A1", rows, value_input_option="USER_ENTERED")
     st.session_state["df_schools"] = df_clean.copy()
 
 
@@ -298,6 +309,15 @@ def calc_duration(d):
         return "වලංගු නොවන දිනයකි"
     diff = relativedelta(today, d)
     return f"වසර {diff.years}, මාස {diff.months}, දින {diff.days}"
+
+
+def split_subjects_cell(text):
+    parts = [p.strip() for p in str(text).replace("/", ",").replace("\n", ",").split(",") if p.strip()]
+    return (
+        parts[0] if len(parts) > 0 else "",
+        parts[1] if len(parts) > 1 else "",
+        parts[2] if len(parts) > 2 else "",
+    )
 
 
 def build_print_html(df_view, cols, paper_size="A4 landscape", font_px=10, title_suffix="A4 Landscape"):
@@ -357,12 +377,9 @@ if "loaded" not in st.session_state:
 st.session_state.setdefault("reset_id", 0)
 st.session_state.setdefault("nav", "📝 ඇතුළත් කිරීම")
 
-# ---------------------------------------------------------
-# COLLAPSIBLE SIDEBAR NAVIGATION (USE < > AT TOP-LEFT TO COLLAPSE/EXPAND)
-# ---------------------------------------------------------
 with st.sidebar:
     st.markdown("### 🏫 කාර්යාල පද්ධතිය")
-    st.caption("වම් කෙළවරේ ඇති **< / >** බොත්තමෙන් මෙම මෙනුව හකුළන්න / දිගහරින්න පුළුවන්.")
+    st.caption("වම් කෙළවරේ ඇති **< / >** බොත්තමෙන් මෙනුව හකුළන්න / දිගහරින්න.")
     nav = st.radio(
         "ප්‍රධාන මෙනුව",
         [
@@ -399,9 +416,7 @@ df_schools = st.session_state["df_schools"]
 lists_dict = st.session_state["lists_dict"]
 rid = st.session_state["reset_id"]
 
-# ---------------------------------------------------------
 # 1. ENTRY FORM
-# ---------------------------------------------------------
 if nav == "📝 ඇතුළත් කිරීම":
     st.subheader("📝 ගුරු තොරතුරු ඇතුළත් කිරීමේ පෝරමය")
 
@@ -473,7 +488,6 @@ if nav == "📝 ඇතුළත් කිරීම":
     with o3:
         os3 = st.selectbox("වෙනත් විෂය 3", opt_subjects, key=f"os3_{rid}")
 
-    # Last field at the bottom of the form
     other_details = st.text_area("වෙනත් විස්තර (ගුරුභවතාට අදාළ අමතර සටහන්)", height=80, key=f"od_{rid}")
 
     b1, b2 = st.columns([2, 1])
@@ -521,37 +535,74 @@ if nav == "📝 ඇතුළත් කිරීම":
             st.session_state["reset_id"] += 1
             st.rerun()
 
-# ---------------------------------------------------------
-# 2. RECORDS & PRINT (A3 FULL SHEET + A4 SELECTED FIELDS)
-# ---------------------------------------------------------
+# 2. RECORDS, ANY-FIELD SEARCH & PRINT
 elif nav == "📋 නාමලේඛනය & Print":
-    st.subheader("📋 ගුරු නාමලේඛනය සහ Print (A3 & A4 Landscape)")
+    st.subheader("📋 ගුරු නාමලේඛනය, සෙවීම සහ Print (A3 & A4 Landscape)")
     if df_teachers.empty:
         st.info("දත්ත නැත.")
     else:
-        f1, f2, f3 = st.columns(3)
+        f1, f2, f3, f4 = st.columns(4)
         with f1:
-            fd = st.selectbox("කොට්ඨාසය", ["සියල්ල"] + lists_dict["Divisions"])
+            fd = st.selectbox("කොට්ඨාසය", ["සියල්ල"] + sorted([x for x in df_teachers["Division"].dropna().unique() if str(x).strip()] + lists_dict["Divisions"]), key="r_div")
         with f2:
-            fs = st.selectbox("පාසල", ["සියල්ල"] + sorted(df_teachers["School"].dropna().unique().tolist()))
+            fs = st.selectbox("ස්ථිර පාසල", ["සියල්ල"] + sorted([s for s in df_teachers["School"].dropna().unique() if str(s).strip()]), key="r_sch")
         with f3:
-            fq = st.text_input("නම / NIC සොයන්න")
+            fsub = st.selectbox("පත්වීම් විෂය", ["සියල්ල"] + sorted([s for s in df_teachers["Appointment_Subject"].dropna().unique() if str(s).strip()]), key="r_sub")
+        with f4:
+            ftr = st.selectbox("මාරුවීම් ඉල්ලුම්", ["සියල්ල"] + sorted([s for s in df_teachers["Transfer_Request"].dropna().unique() if str(s).strip()]), key="r_tr")
+
+        g1, g2, g3, g4 = st.columns([2, 2, 3, 1])
+        with g1:
+            field_opts = ["සියලුම Fields"] + [c for c in TEACHER_COLS if c != "Timestamp"]
+            f_col = st.selectbox("Field එක තෝරන්න", field_opts, format_func=lambda x: "සියලුම Fields" if x == "සියල්ුම Fields" else f"{COL_LABELS_SI.get(x, x)} ({x})", key="r_col")
+        with g2:
+            f_val = st.text_input("තෝරාගත් Field අගය", key="r_val")
+        with g3:
+            fq = st.text_input("පොදු සෙවුම (නම / NIC / පාසල / සංගණන / විෂය)", key="r_q")
+        with g4:
+            st.write("")
+            st.write("")
+            if st.button("Reset", use_container_width=True):
+                for k in ["r_div", "r_sch", "r_sub", "r_tr", "r_col", "r_val", "r_q"]:
+                    st.session_state.pop(k, None)
+                st.rerun()
 
         view_df = df_teachers.copy()
         if fd != "සියල්ල":
             view_df = view_df[view_df["Division"] == fd]
         if fs != "සියල්ල":
             view_df = view_df[view_df["School"] == fs]
+        if fsub != "සියල්ල":
+            view_df = view_df[view_df["Appointment_Subject"] == fsub]
+        if ftr != "සියල්ල":
+            view_df = view_df[view_df["Transfer_Request"] == ftr]
+
+        if f_col != "සියලුම Fields" and f_val.strip():
+            fv = f_val.strip().lower()
+            view_df = view_df[view_df[f_col].astype(str).str.lower().str.contains(fv, na=False)]
+
         if fq.strip():
             q = fq.strip().lower()
-            view_df = view_df[
-                view_df["Teacher_Name"].str.lower().str.contains(q, na=False)
-                | view_df["NIC"].str.lower().str.contains(q, na=False)
-            ]
+            mask = pd.Series(False, index=view_df.index)
+            for col in TEACHER_COLS:
+                if col in view_df.columns:
+                    mask = mask | view_df[col].astype(str).str.lower().str.contains(q, na=False)
+            view_df = view_df[mask]
+
+        is_filtered = (
+            fd != "සියල්ල"
+            or fs != "සියල්ල"
+            or fsub != "සියල්ල"
+            or ftr != "සියල්ල"
+            or (f_col != "සියලුම Fields" and bool(f_val.strip()))
+            or bool(fq.strip())
+        )
+
+        st.caption(f"හමුවූ වාර්තා: {len(view_df)} / {len(df_teachers)}")
 
         edited = st.data_editor(view_df, num_rows="dynamic", use_container_width=True)
         if st.button("💾 Save Table Changes", type="primary"):
-            if fd == "සියල්ල" and fs == "සියල්ල" and not fq.strip():
+            if not is_filtered:
                 save_teachers(edited)
             else:
                 rem = df_teachers.drop(view_df.index)
@@ -607,9 +658,7 @@ elif nav == "📋 නාමලේඛනය & Print":
                     scrolling=True,
                 )
 
-# ---------------------------------------------------------
 # 3. SCHOOLS & CENSUS
-# ---------------------------------------------------------
 elif nav == "🏫 පාසල් & සංගණන":
     st.subheader("🏫 පාසල් සහ සංගණන අංක")
     c1, c2, c3, c4 = st.columns([2, 3, 2, 1.5])
@@ -634,9 +683,7 @@ elif nav == "🏫 පාසල් & සංගණන":
         save_schools(ed_s)
         st.success("✅ Save විය.")
 
-# ---------------------------------------------------------
 # 4. MASTER DROPDOWNS
-# ---------------------------------------------------------
 elif nav == "⚙️ Master Dropdowns":
     st.subheader("⚙️ Single Master Dropdown Lists")
     c1, c2 = st.columns(2)
@@ -657,16 +704,21 @@ elif nav == "⚙️ Master Dropdowns":
         save_lists(new_l, update_session=True)
         st.success("✅ Save විය.")
 
-# ---------------------------------------------------------
 # 5. EXCEL UPLOAD
-# ---------------------------------------------------------
 elif nav == "📤 Excel Upload":
     st.subheader("📤 Excel (.xlsx) Bulk Upload")
     up = st.file_uploader("Excel ගොනුව තෝරන්න", type=["xlsx"])
     if up:
         xl = pd.ExcelFile(up)
-        sh_name = st.selectbox("Sheet", xl.sheet_names)
-        df_xl = pd.read_excel(up, sheet_name=sh_name, dtype=str).fillna("")
+        u1, u2 = st.columns([3, 1])
+        with u1:
+            sh_name = st.selectbox("Sheet", xl.sheet_names)
+        with u2:
+            hdr_row = st.number_input("Header row (0-based)", min_value=0, max_value=20, value=0, step=1)
+
+        df_xl = pd.read_excel(up, sheet_name=sh_name, header=int(hdr_row), dtype=str).fillna("")
+        df_xl.columns = [str(c).strip() for c in df_xl.columns]
+        st.caption(f"Excel rows: {len(df_xl)} | Columns: {len(df_xl.columns)}")
         st.dataframe(df_xl.head(5), use_container_width=True)
 
         if st.button("📥 Excel වලින් Dropdowns + Schools Sync කරන්න"):
@@ -713,14 +765,14 @@ elif nav == "📤 Excel Upload":
             "Census_No": ["සංගණන අංකය"],
             "Division": ["කොට්ඨාසය"],
             "School": ["පාසලේ නම"],
-            "Teacher_Name": ["ගුරු භවතාගේ නම", "ගුරුභවතාගේ නම"],
-            "Gender": ["ස්ත්‍රී/පුරුෂ භාවය"],
-            "Appointment_Subject": ["පත්වීම් ලිපියට අනුව විෂය"],
+            "Teacher_Name": ["ගුරු භවතාගේ නම", "ගුරුභවතාගේ නම", "නම"],
+            "Gender": ["ස්ත්‍රී/පුරුෂ භාවය", "ස්ත්‍රී / පුරුෂ"],
+            "Appointment_Subject": ["පත්වීම් ලිපියට අනුව විෂය", "පත්වීම් විෂය"],
             "Other_Subject_1": ["ඉගැන්විය හැකි වෙනත් විෂයයන්"],
-            "Address": ["පෞද්ගලික ලිපිනය"],
-            "DOB": ["උපන්දිනය"],
+            "Address": ["පෞද්ගලික ලිපිනය", "ලිපිනය"],
+            "DOB": ["උපන්දිනය", "උපන් දිනය"],
             "Qualification": ["සුදුසුකම"],
-            "NIC": ["ජා.හැ. අංකය"],
+            "NIC": ["ජා.හැ. අංකය", "NIC"],
             "First_Appointment_Date": ["මුල් පත්වීම් දිනය"],
             "Present_School_Date": ["පාසලට පැමිණි දිනය"],
             "Phone": ["දුරකථන අංකය"],
@@ -743,16 +795,30 @@ elif nav == "📤 Excel Upload":
         if st.button("🚀 Upload Excel Data", type="primary"):
             now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             recs = []
+            blank_rows = 0
             for _, r in df_xl.iterrows():
                 rec = {"Timestamp": now_s}
                 for f in targets:
                     mc = mapping[f]
                     rec[f] = str(r[mc]).strip() if mc != "-- Skip --" else ""
+
+                if not any(rec[f] for f in targets):
+                    blank_rows += 1
+                    continue
+
+                if rec["Other_Subject_1"] and not rec["Other_Subject_2"] and not rec["Other_Subject_3"]:
+                    s1, s2, s3 = split_subjects_cell(rec["Other_Subject_1"])
+                    rec["Other_Subject_1"], rec["Other_Subject_2"], rec["Other_Subject_3"] = s1, s2, s3
+
                 if not rec["Census_No"] and rec["School"]:
                     m = df_schools[df_schools["School"].str.strip() == rec["School"]]
                     if not m.empty:
                         rec["Census_No"] = str(m.iloc[0]["Census_No"]).strip()
-                for d_col, dur_col in [("First_Appointment_Date", "Total_Service_Duration"), ("Present_School_Date", "School_Service_Duration")]:
+
+                for d_col, dur_col in [
+                    ("First_Appointment_Date", "Total_Service_Duration"),
+                    ("Present_School_Date", "School_Service_Duration"),
+                ]:
                     if rec[d_col] and not rec[dur_col]:
                         try:
                             pd_d = pd.to_datetime(rec[d_col]).date()
@@ -762,5 +828,8 @@ elif nav == "📤 Excel Upload":
                             pass
                 recs.append(rec)
 
-            save_teachers(pd.concat([df_teachers, pd.DataFrame(recs)], ignore_index=True))
-            st.success(f"✅ {len(recs)} rows uploaded.")
+            if recs:
+                save_teachers(pd.concat([df_teachers, pd.DataFrame(recs)], ignore_index=True))
+                st.success(f"✅ {len(recs)} rows uploaded (blank skipped: {blank_rows}).")
+            else:
+                st.warning("⚠️ Upload කරන්න valid rows හමු වුණේ නෑ. Header row හෝ column mapping පරීක්ෂා කරන්න.")
