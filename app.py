@@ -1,17 +1,27 @@
 import io
+from datetime import date
 import gspread
 import pandas as pd
 import streamlit as st
 from google.oauth2.service_account import Credentials
 
 st.set_page_config(
-    page_title="වැල්ලවාය ගුරු නාමලේඛනය",
+    page_title="වැල්ලවාය ගුරු නාමලේඛනය සහ Attachment System",
     page_icon="📋",
     layout="wide",
 )
 
 SHEET_NAME = "guru thorathuru systam 12-20 - Normalized"
-WORKSHEET_NAME = "Teachers"
+TEACHERS_WORKSHEET = "Teachers"
+ATTACHMENTS_WORKSHEET = "Attachments"
+
+TRANSFER_TYPES = [
+    "ස්ථිර මාරුවීම (Permanent Transfer)",
+    "අනියුක්ත කිරීම (Attachment)",
+    "අනියුක්තය දීර්ඝ කිරීම (Attachment Extension)",
+    "වැඩබලන පත්වීම (Acting Appointment)",
+    "වෙනත් කාර්යාලීය යෙදවීම (Special Duty)",
+]
 
 DEFAULT_FIELDS = [
     "Census_No",
@@ -27,6 +37,23 @@ DEFAULT_FIELDS = [
     "Total_Service_Duration",
     "School_Service_Duration",
     "Transfer_Request",
+]
+
+ATTACHMENT_HEADERS = [
+    "Timestamp_Date",
+    "Transfer_Type",
+    "Census_No",
+    "NIC",
+    "Teacher_Name",
+    "Division",
+    "Current_School",
+    "Target_School_Or_Office",
+    "Zone_Or_Province",
+    "Start_Date",
+    "End_Date",
+    "Letter_Ref",
+    "Letter_Date",
+    "Remarks",
 ]
 
 SCOPES = [
@@ -55,19 +82,27 @@ def load_gcp_credentials() -> Credentials:
     return Credentials.from_service_account_info(info, scopes=SCOPES)
 
 
-def get_worksheet(sheet_name: str, worksheet_name: str):
+def get_spreadsheet():
     creds = load_gcp_credentials()
     client = gspread.authorize(creds)
-    spreadsheet = client.open(sheet_name)
+    return client.open(SHEET_NAME)
+
+
+def get_or_create_worksheet(title: str, headers: list[str] | None = None):
+    ss = get_spreadsheet()
     try:
-        return spreadsheet.worksheet(worksheet_name)
+        return ss.worksheet(title)
     except gspread.WorksheetNotFound:
-        return spreadsheet.sheet1
+        if headers:
+            ws = ss.add_worksheet(title=title, rows=1000, cols=max(20, len(headers)))
+            ws.append_row(headers, value_input_option="USER_ENTERED")
+            return ws
+        return ss.sheet1
 
 
 @st.cache_data(ttl=120, show_spinner="Google Sheet දත්ත ලබාගනිමින් පවතී...")
-def load_teachers_df(sheet_name: str, worksheet_name: str) -> tuple[pd.DataFrame, list[str]]:
-    ws = get_worksheet(sheet_name, worksheet_name)
+def load_teachers_df() -> tuple[pd.DataFrame, list[str]]:
+    ws = get_or_create_worksheet(TEACHERS_WORKSHEET)
     values = ws.get_all_values()
     if not values:
         return pd.DataFrame(), DEFAULT_FIELDS
@@ -91,12 +126,27 @@ def load_teachers_df(sheet_name: str, worksheet_name: str) -> tuple[pd.DataFrame
     return df, headers
 
 
-def build_excel_bytes(df: pd.DataFrame, paper_mode: str) -> bytes:
+@st.cache_data(ttl=120, show_spinner="Attachment වාර්තා ලබාගනිමින් පවතී...")
+def load_attachments_df() -> pd.DataFrame:
+    ws = get_or_create_worksheet(ATTACHMENTS_WORKSHEET, ATTACHMENT_HEADERS)
+    values = ws.get_all_values()
+    if len(values) <= 1:
+        return pd.DataFrame(columns=ATTACHMENT_HEADERS)
+    headers = [str(h).strip() for h in values[0]]
+    rows = [
+        list(r) + [""] * max(0, len(headers) - len(r))
+        for r in values[1:]
+        if any(str(c).strip() for c in r)
+    ]
+    return pd.DataFrame(rows, columns=headers)
+
+
+def build_excel_bytes(df: pd.DataFrame, paper_mode: str, sheet_label: str = "Report") -> bytes:
     clean_df = df.drop(columns=["_row_num"], errors="ignore")
     buffer = io.BytesIO()
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-        clean_df.to_excel(writer, index=False, sheet_name="Teachers")
-        ws = writer.sheets["Teachers"]
+        clean_df.to_excel(writer, index=False, sheet_name=sheet_label[:31])
+        ws = writer.sheets[sheet_label[:31]]
         ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
         ws.page_setup.paperSize = (
             ws.PAPERSIZE_A4 if "A4" in paper_mode else ws.PAPERSIZE_A3
@@ -107,7 +157,7 @@ def build_excel_bytes(df: pd.DataFrame, paper_mode: str) -> bytes:
     return buffer.getvalue()
 
 
-st.title("📋 ගුරු නාමලේඛනය, Form, සෙවීම සහ Print (A3 & A4 Landscape)")
+st.title("📋 වැල්ලවාය ගුරු නාමලේඛනය, Attachment Form සහ Print")
 
 top_left, top_right = st.columns([3, 1])
 with top_right:
@@ -116,18 +166,20 @@ with top_right:
         st.rerun()
 
 try:
-    df, headers = load_teachers_df(SHEET_NAME, WORKSHEET_NAME)
+    df, headers = load_teachers_df()
+    att_df = load_attachments_df()
 except Exception as e:
     st.error(f"Google Sheet සම්බන්ධ වීමේ දෝෂයක්: {e}")
     st.stop()
 
 data_cols = [c for c in headers if c != "_row_num"]
 
-tab_list, tab_add, tab_edit = st.tabs(
+tab_list, tab_attach, tab_add, tab_edit = st.tabs(
     [
         "📊 නාමලේඛනය සහ Print/Download",
-        "➕ අලුත් ගුරුවරයෙක් Form",
-        "✏️ Edit / Delete Form",
+        "📝 Attachment / Transfer Form",
+        "➕ අලුත් ගුරුවරයෙක් (Teachers)",
+        "✏️ Edit / Delete (Teachers)",
     ]
 )
 
@@ -136,7 +188,7 @@ tab_list, tab_add, tab_edit = st.tabs(
 # ---------------------------------------------------------
 with tab_list:
     if df.empty:
-        st.warning("Sheet එකේ දත්ත හමු නොවීය.")
+        st.warning("Teachers sheet එකේ දත්ත හමු නොවීය.")
     else:
         total_count = len(df)
         filtered_df = df.copy()
@@ -200,7 +252,6 @@ with tab_list:
         )
 
         available_defaults = [c for c in DEFAULT_FIELDS if c in data_cols] or data_cols
-
         if "A4" in print_mode:
             selected_fields = st.multiselect(
                 "A4 Landscape Print සඳහා අවශ්‍ය Fields තෝරන්න:",
@@ -226,7 +277,7 @@ with tab_list:
             )
 
         try:
-            xlsx_bytes = build_excel_bytes(export_df, print_mode)
+            xlsx_bytes = build_excel_bytes(export_df, print_mode, "Teachers")
             with dl2:
                 st.download_button(
                     label="📊 Excel (.xlsx) බාගන්න (A4/A3 Landscape)",
@@ -240,7 +291,84 @@ with tab_list:
                 st.warning(f"Excel export සඳහා openpyxl අවශ්‍යයි: {e}")
 
 # ---------------------------------------------------------
-# TAB 2: Add New Teacher Form
+# TAB 2: Attachment / Transfer / Extension Form
+# ---------------------------------------------------------
+with tab_attach:
+    st.subheader("📝 ගුරු Attachment / Extension / Transfer Form")
+
+    teacher_options = ["(අතින් ඇතුළත් කරන්න)"]
+    teacher_lookup = {}
+    if not df.empty:
+        for _, r in df.iterrows():
+            label = (
+                f"{r.get('Teacher_Name', '')} | NIC: {r.get('NIC', '')} | "
+                f"Census: {r.get('Census_No', '')} | {r.get('School', '')}"
+            )
+            teacher_options.append(label)
+            teacher_lookup[label] = r
+
+    picked_teacher = st.selectbox("ගුරුවරයා තෝරන්න (Auto-fill)", teacher_options)
+    prefill = teacher_lookup.get(picked_teacher, {})
+
+    with st.form("attachment_form", clear_on_submit=True):
+        c1, c2, c3 = st.columns(3)
+        transfer_type = c1.selectbox("Transfer / Attachment වර්ගය", TRANSFER_TYPES)
+        census_no = c2.text_input("Census_No", value=str(prefill.get("Census_No", "")))
+        nic = c3.text_input("NIC", value=str(prefill.get("NIC", "")))
+
+        c4, c5, c6 = st.columns(3)
+        teacher_name = c4.text_input("Teacher_Name", value=str(prefill.get("Teacher_Name", "")))
+        division = c5.text_input("Division", value=str(prefill.get("Division", "")))
+        current_school = c6.text_input("Current_School", value=str(prefill.get("School", "")))
+
+        c7, c8 = st.columns(2)
+        target_loc = c7.text_input("Target School / Office / Zone")
+        zone_province = c8.text_input("Zone / Province (අවශ්‍ය නම්)")
+
+        d1, d2, d3, d4 = st.columns(4)
+        start_date = d1.date_input("Start_Date", value=date.today())
+        end_date = d2.date_input("End_Date", value=date.today())
+        letter_ref = d3.text_input("Letter_Ref")
+        letter_date = d4.date_input("Letter_Date", value=date.today())
+
+        remarks = st.text_area("Remarks / Notes")
+        save_att = st.form_submit_button("💾 Attachment වාර්තාව Save කරන්න", use_container_width=True)
+
+    if save_att:
+        if not teacher_name.strip() and not nic.strip():
+            st.error("ගුරුභවතාගේ නම හෝ NIC අංකය ඇතුළත් කරන්න.")
+        else:
+            try:
+                ws_att = get_or_create_worksheet(ATTACHMENTS_WORKSHEET, ATTACHMENT_HEADERS)
+                row_data = [
+                    date.today().isoformat(),
+                    transfer_type,
+                    census_no.strip(),
+                    nic.strip(),
+                    teacher_name.strip(),
+                    division.strip(),
+                    current_school.strip(),
+                    target_loc.strip(),
+                    zone_province.strip(),
+                    start_date.isoformat(),
+                    end_date.isoformat(),
+                    letter_ref.strip(),
+                    letter_date.isoformat(),
+                    remarks.strip(),
+                ]
+                ws_att.append_row(row_data, value_input_option="USER_ENTERED")
+                st.cache_data.clear()
+                st.success("Attachment / Transfer වාර්තාව Google Sheet එකට Save වුණා!")
+                st.rerun()
+            except Exception as e:
+                st.error(f"Save කිරීමේ දෝෂයක්: {e}")
+
+    st.divider()
+    st.markdown("### Saved Attachment / Transfer Records")
+    st.dataframe(att_df, use_container_width=True, height=260)
+
+# ---------------------------------------------------------
+# TAB 3: Add New Teacher Form (Teachers Sheet)
 # ---------------------------------------------------------
 with tab_add:
     st.subheader("➕ අලුත් ගුරුවරයෙක් ඇතුළත් කිරීමේ Form")
@@ -250,7 +378,6 @@ with tab_add:
         for i, col in enumerate(data_cols):
             target = cols[i % 2]
             form_values[col] = target.text_input(col, key=f"add_{col}")
-
         submitted = st.form_submit_button("💾 Google Sheet එකට Save කරන්න", use_container_width=True)
 
     if submitted:
@@ -260,7 +387,7 @@ with tab_add:
             st.error("අවම වශයෙන් ගුරුභවතාගේ නම හෝ NIC අංකය ඇතුළත් කරන්න.")
         else:
             try:
-                ws = get_worksheet(SHEET_NAME, WORKSHEET_NAME)
+                ws = get_or_create_worksheet(TEACHERS_WORKSHEET)
                 row_to_append = [str(form_values.get(h, "")).strip() for h in data_cols]
                 ws.append_row(row_to_append, value_input_option="USER_ENTERED")
                 st.cache_data.clear()
@@ -270,18 +397,14 @@ with tab_add:
                 st.error(f"Save කිරීමේ දෝෂයක්: {e}")
 
 # ---------------------------------------------------------
-# TAB 3: Edit / Delete Teacher Form
+# TAB 4: Edit / Delete Teacher Form (Teachers Sheet)
 # ---------------------------------------------------------
 with tab_edit:
     st.subheader("✏️ පවතින ගුරු වාර්තාවක් Edit හෝ Delete කිරීම")
     if df.empty or "_row_num" not in df.columns:
         st.info("Edit කිරීමට වාර්තා නොමැත.")
     else:
-        edit_search = st.text_input(
-            "සොයන්න (නම / NIC / Census_No)",
-            key="edit_search_input",
-        ).strip()
-
+        edit_search = st.text_input("සොයන්න (නම / NIC / Census_No)", key="edit_search_input").strip()
         candidate_df = df.copy()
         if edit_search:
             mask = pd.Series(False, index=candidate_df.index)
@@ -324,7 +447,7 @@ with tab_edit:
 
             if do_update:
                 try:
-                    ws = get_worksheet(SHEET_NAME, WORKSHEET_NAME)
+                    ws = get_or_create_worksheet(TEACHERS_WORKSHEET)
                     row_values = [str(updated_values.get(h, "")).strip() for h in data_cols]
                     end_col_letter = gspread.utils.rowcol_to_a1(1, len(data_cols)).replace("1", "")
                     ws.update(
@@ -340,7 +463,7 @@ with tab_edit:
 
             if do_delete:
                 try:
-                    ws = get_worksheet(SHEET_NAME, WORKSHEET_NAME)
+                    ws = get_or_create_worksheet(TEACHERS_WORKSHEET)
                     ws.delete_rows(target_row_num)
                     st.cache_data.clear()
                     st.success(f"Row {target_row_num} Delete වුණා!")
