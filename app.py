@@ -36,13 +36,22 @@ SCOPES = [
 
 
 def load_gcp_credentials() -> Credentials:
+    if "gcp_service_account" not in st.secrets:
+        raise RuntimeError("Secrets වල [gcp_service_account] හමු නොවීය.")
+
     info = dict(st.secrets["gcp_service_account"])
     private_key = info.get("private_key", "")
     if isinstance(private_key, str):
-        private_key = private_key.replace("\\r\\n", "\n").replace("\\n", "\n").strip()
-        if not private_key.endswith("\n"):
+        private_key = (
+            private_key.replace("\r\n", "\n")
+            .replace("\\r\\n", "\n")
+            .replace("\\n", "\n")
+            .strip()
+        )
+        if private_key and not private_key.endswith("\n"):
             private_key += "\n"
         info["private_key"] = private_key
+
     return Credentials.from_service_account_info(info, scopes=SCOPES)
 
 
@@ -85,8 +94,8 @@ def build_excel_bytes(df: pd.DataFrame, paper_mode: str) -> bytes:
 
 st.title("📋 ගුරු නාමලේඛනය, සෙවීම සහ Print (A3 & A4 Landscape)")
 
-top_col1, top_col2 = st.columns([3, 1])
-with top_col2:
+top_left, top_right = st.columns([3, 1])
+with top_right:
     if st.button("🔄 Sheet Reload", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
@@ -107,7 +116,7 @@ filtered_df = df.copy()
 # Filters
 f1, f2, f3, f4 = st.columns(4)
 
-def pick_filter(col_ui, col_name: str, label: str):
+def apply_filter(col_ui, col_name: str, label: str):
     global filtered_df
     if col_name in filtered_df.columns:
         options = ["සියල්ල"] + sorted([v for v in filtered_df[col_name].unique() if v])
@@ -115,12 +124,12 @@ def pick_filter(col_ui, col_name: str, label: str):
         if selected != "සියල්ල":
             filtered_df = filtered_df[filtered_df[col_name] == selected]
 
-pick_filter(f1, "Division", "කොට්ඨාසය")
-pick_filter(f2, "School", "ස්ථිර පාසල")
-pick_filter(f3, "Appointment_Subject", "පත්වීම් විෂය")
-pick_filter(f4, "Transfer_Request", "මාරුවීම් ඉල්ලුම්")
+apply_filter(f1, "Division", "කොට්ඨාසය")
+apply_filter(f2, "School", "ස්ථිර පාසල")
+apply_filter(f3, "Appointment_Subject", "පත්වීම් විෂය")
+apply_filter(f4, "Transfer_Request", "මාරුවීම් ඉල්ලුම්")
 
-# Field & Value filter
+# Field & value filter
 fd1, fd2 = st.columns(2)
 all_cols = list(df.columns)
 field_choice = fd1.selectbox("Field එක තෝරන්න", ["(කිසිවක් නැත)"] + all_cols)
@@ -142,12 +151,14 @@ search_q = st.text_input(
 if search_q:
     mask = pd.Series(False, index=filtered_df.index)
     for col in filtered_df.columns:
-        mask = mask | filtered_df[col].str.contains(search_q, case=False, na=False, regex=False)
+        mask = mask | filtered_df[col].str.contains(
+            search_q, case=False, na=False, regex=False
+        )
     filtered_df = filtered_df[mask]
 
 st.markdown(f"### හමුවූ වාර්තා: **{len(filtered_df)} / {total_count}**")
 
-# Print & Export section
+# Print & Download section
 st.divider()
 st.subheader("🖨️ Print / Download වාර්තා ලබාගැනීම")
 
@@ -172,10 +183,10 @@ if "A4" in print_mode:
 else:
     export_df = filtered_df.copy()
 
-# Always show preview data so it never disappears on click
+# Always visible table preview
 st.dataframe(export_df, use_container_width=True, height=420)
 
-# Download buttons
+# Download buttons (CSV + Excel)
 dl1, dl2 = st.columns(2)
 
 csv_bytes = export_df.to_csv(index=False).encode("utf-8-sig")
