@@ -11,6 +11,7 @@ st.set_page_config(
     page_title="වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය - ගුරු තොරතුරු පද්ධතිය",
     page_icon="🏫",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
 
 st.markdown(
@@ -43,6 +44,10 @@ st.markdown(
             color: #15803d;
             margin-top: 26px;
         }
+        section[data-testid="stSidebar"] {
+            background-color: #f8fafc;
+            border-right: 1px solid #e2e8f0;
+        }
     </style>
     """,
     unsafe_allow_html=True,
@@ -61,7 +66,6 @@ TEACHER_COLS = [
     "DOB",
     "Phone",
     "Address",
-    "Other_Details",
     "Qualification",
     "First_Appointment_Date",
     "Total_Service_Duration",
@@ -73,7 +77,33 @@ TEACHER_COLS = [
     "Other_Subject_2",
     "Other_Subject_3",
     "Transfer_Request",
+    "Other_Details",
 ]
+
+COL_LABELS_SI = {
+    "Timestamp": "ඇතුළත් කළ වේලාව",
+    "Division": "කොට්ඨාසය",
+    "School": "පාසලේ නම",
+    "Census_No": "සංගණන අංකය",
+    "Teacher_Name": "ගුරුභවතාගේ නම",
+    "Gender": "ස්ත්‍රී/පුරුෂ",
+    "NIC": "ජා.හැ. අංකය",
+    "DOB": "උපන් දිනය",
+    "Phone": "දුරකථන අංකය",
+    "Address": "ලිපිනය",
+    "Qualification": "සුදුසුකම",
+    "First_Appointment_Date": "මුල් පත්වීම් දිනය",
+    "Total_Service_Duration": "මුළු සේවා කාලය",
+    "Present_School_Date": "පාසලට පැමිණි දිනය",
+    "School_Service_Duration": "පාසලේ සේවා කාලය",
+    "Appointment_Subject": "පත්වීම් විෂය",
+    "Appointment_Subject_Other": "වෙනත් ගුරුවරුන් හේතුව",
+    "Other_Subject_1": "වෙනත් විෂය 1",
+    "Other_Subject_2": "වෙනත් විෂය 2",
+    "Other_Subject_3": "වෙනත් විෂය 3",
+    "Transfer_Request": "මාරුවීම් ඉල්ලුම්",
+    "Other_Details": "වෙනත් විස්තර",
+}
 
 DEFAULT_LISTS = {
     "Divisions": ["වැල්ලවාය", "බුත්තල"],
@@ -92,7 +122,7 @@ DEFAULT_LISTS = {
         "සෞඛ්‍ය හා ශාරීරික අධ්‍යාපනය",
         "සෞන්දර්ය (සංගීතය / නර්තනය / චිත්‍ර)",
         "ප්‍රාථමික අධ්‍යාපනය",
-        "වෙනත්",
+        "වෙනත් ගුරුවරුන්",
     ],
     "Qualifications": [
         "ජාතික අධ්‍යාපන විද්‍යාපීඨ ඩිප්ලෝමා (NCOE)",
@@ -219,6 +249,9 @@ def load_sheet_data():
     else:
         save_lists(lists_dict, update_session=False)
 
+    if "වෙනත් ගුරුවරුන්" not in lists_dict["Subjects"]:
+        lists_dict["Subjects"].append("වෙනත් ගුරුවරුන්")
+
     return df_t, df_s, lists_dict
 
 
@@ -267,11 +300,11 @@ def calc_duration(d):
     return f"වසර {diff.years}, මාස {diff.months}, දින {diff.days}"
 
 
-def build_print_html(df_view, cols):
-    th = "".join(f"<th>{html.escape(str(c))}</th>" for c in cols)
+def build_print_html(df_view, cols, paper_size="A4 landscape", font_px=10, title_suffix="A4 Landscape"):
+    th = "".join(f"<th>{html.escape(COL_LABELS_SI.get(c, str(c)))}</th>" for c in cols)
     trs = []
-    for _, r in df_view.iterrows():
-        tds = "".join(f"<td>{html.escape(str(r.get(c, '')))}</td>" for c in cols)
+    for idx, (_, r) in enumerate(df_view.iterrows(), start=1):
+        tds = f"<td>{idx}</td>" + "".join(f"<td>{html.escape(str(r.get(c, '')))}</td>" for c in cols)
         trs.append(f"<tr>{tds}</tr>")
     now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
     return f"""
@@ -280,25 +313,31 @@ def build_print_html(df_view, cols):
     <head>
         <meta charset="utf-8">
         <style>
-            @page {{ size: A4 landscape; margin: 10mm; }}
-            body {{ font-family: Arial, "Noto Sans Sinhala", sans-serif; margin: 8px; }}
+            @page {{ size: {paper_size}; margin: 8mm; }}
+            body {{ font-family: Arial, "Noto Sans Sinhala", sans-serif; margin: 6px; color: #111827; }}
             .bar {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }}
-            .btn {{ background: #1e3a8a; color: #fff; border: none; padding: 6px 14px; border-radius: 5px; cursor: pointer; }}
-            table {{ width: 100%; border-collapse: collapse; font-size: 10px; }}
-            th, td {{ border: 1px solid #333; padding: 4px 6px; text-align: left; word-break: break-word; }}
-            th {{ background: #e5e7eb; }}
-            @media print {{ .btn {{ display: none; }} body {{ margin: 0; }} }}
+            .btn {{ background: #1e3a8a; color: #fff; border: none; padding: 7px 15px; border-radius: 5px; cursor: pointer; font-weight: 600; }}
+            table {{ width: 100%; border-collapse: collapse; font-size: {font_px}px; table-layout: auto; }}
+            th, td {{ border: 1px solid #333; padding: 3px 5px; text-align: left; word-break: break-word; vertical-align: top; }}
+            th {{ background: #e5e7eb; font-weight: bold; }}
+            @media print {{
+                .btn {{ display: none; }}
+                body {{ margin: 0; }}
+            }}
         </style>
     </head>
     <body>
         <div class="bar">
             <div>
-                <b>වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය — ගුරු තොරතුරු වාර්තාව (A4 Landscape)</b><br>
-                <small>දිනය: {now_s} | ගණන: {len(df_view)}</small>
+                <b>වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය — ගුරු තොරතුරු වාර්තාව ({title_suffix})</b><br>
+                <small>මුද්‍රණය කළ දිනය: {now_s} | මුළු ගණන: {len(df_view)}</small>
             </div>
-            <button class="btn" onclick="window.print()">🖨️ Print A4 Landscape</button>
+            <button class="btn" onclick="window.print()">🖨️ Print ({title_suffix})</button>
         </div>
-        <table><thead><tr>{th}</tr></thead><tbody>{"".join(trs)}</tbody></table>
+        <table>
+            <thead><tr><th>අංකය</th>{th}</tr></thead>
+            <tbody>{"".join(trs)}</tbody>
+        </table>
     </body>
     </html>
     """
@@ -318,6 +357,31 @@ if "loaded" not in st.session_state:
 st.session_state.setdefault("reset_id", 0)
 st.session_state.setdefault("nav", "📝 ඇතුළත් කිරීම")
 
+# ---------------------------------------------------------
+# COLLAPSIBLE SIDEBAR NAVIGATION (USE < > AT TOP-LEFT TO COLLAPSE/EXPAND)
+# ---------------------------------------------------------
+with st.sidebar:
+    st.markdown("### 🏫 කාර්යාල පද්ධතිය")
+    st.caption("වම් කෙළවරේ ඇති **< / >** බොත්තමෙන් මෙම මෙනුව හකුළන්න / දිගහරින්න පුළුවන්.")
+    nav = st.radio(
+        "ප්‍රධාන මෙනුව",
+        [
+            "📝 ඇතුළත් කිරීම",
+            "📋 නාමලේඛනය & Print",
+            "🏫 පාසල් & සංගණන",
+            "⚙️ Master Dropdowns",
+            "📤 Excel Upload",
+        ],
+        key="nav",
+    )
+    st.divider()
+    if st.button("🔄 Sheet Reload", use_container_width=True):
+        t_df, s_df, l_dict = load_sheet_data()
+        st.session_state["df_teachers"] = t_df
+        st.session_state["df_schools"] = s_df
+        st.session_state["lists_dict"] = l_dict
+        st.toast("Sheet data reloaded")
+
 st.markdown(
     """
     <div class="main-header">
@@ -330,34 +394,14 @@ st.markdown(
 
 enable_keyboard_nav()
 
-top_l, top_r = st.columns([7, 1.5])
-with top_l:
-    nav = st.radio(
-        "Section",
-        [
-            "📝 ඇතුළත් කිරීම",
-            "📋 නාමලේඛනය & A4 Print",
-            "🏫 පාසල් & සංගණන",
-            "⚙️ Master Dropdowns",
-            "📤 Excel Upload",
-        ],
-        horizontal=True,
-        label_visibility="collapsed",
-        key="nav",
-    )
-with top_r:
-    if st.button("🔄 Reload Sheet", use_container_width=True):
-        t_df, s_df, l_dict = load_sheet_data()
-        st.session_state["df_teachers"] = t_df
-        st.session_state["df_schools"] = s_df
-        st.session_state["lists_dict"] = l_dict
-        st.toast("Reloaded")
-
 df_teachers = st.session_state["df_teachers"]
 df_schools = st.session_state["df_schools"]
 lists_dict = st.session_state["lists_dict"]
 rid = st.session_state["reset_id"]
 
+# ---------------------------------------------------------
+# 1. ENTRY FORM
+# ---------------------------------------------------------
 if nav == "📝 ඇතුළත් කිරීම":
     st.subheader("📝 ගුරු තොරතුරු ඇතුළත් කිරීමේ පෝරමය")
 
@@ -393,8 +437,6 @@ if nav == "📝 ඇතුළත් කිරීම":
     with p6:
         address = st.text_input("පෞද්ගලික ලිපිනය", key=f"addr_{rid}")
 
-    other_details = st.text_area("වෙනත් විස්තර", height=75, key=f"od_{rid}")
-
     s1, s2 = st.columns([3, 2])
     with s1:
         qual = st.selectbox("සුදුසුකම", lists_dict["Qualifications"], key=f"qual_{rid}")
@@ -419,8 +461,8 @@ if nav == "📝 ඇතුළත් කිරීම":
         app_sub = st.selectbox("පත්වීම් විෂය *", master_subjects, key=f"asub_{rid}")
     with sub2:
         app_sub_other = ""
-        if app_sub == "වෙනත්":
-            app_sub_other = st.text_input("පත්වීම් විෂය 'වෙනත්' නම් හේතුව / විෂය *", key=f"asub_o_{rid}")
+        if app_sub in ("වෙනත් ගුරුවරුන්", "වෙනත්"):
+            app_sub_other = st.text_input("පත්වීම් විෂය 'වෙනත් ගුරුවරුන්' නම් හේතුව සඳහන් කරන්න *", key=f"asub_o_{rid}")
 
     st.markdown("**ඉගැන්විය හැකි වෙනත් විෂයන් 3ක්:**")
     o1, o2, o3 = st.columns(3)
@@ -431,13 +473,16 @@ if nav == "📝 ඇතුළත් කිරීම":
     with o3:
         os3 = st.selectbox("වෙනත් විෂය 3", opt_subjects, key=f"os3_{rid}")
 
+    # Last field at the bottom of the form
+    other_details = st.text_area("වෙනත් විස්තර (ගුරුභවතාට අදාළ අමතර සටහන්)", height=80, key=f"od_{rid}")
+
     b1, b2 = st.columns([2, 1])
     with b1:
         if st.button("💾 Save & Clear All", type="primary", use_container_width=True):
             if school == "-- පාසල තෝරන්න --" or not name.strip() or not nic.strip():
                 st.error("⚠️ පාසල, නම සහ NIC අනිවාර්යයි.")
-            elif app_sub == "වෙනත්" and not app_sub_other.strip():
-                st.error("⚠️ 'වෙනත්' සඳහා හේතුව/විෂය ඇතුළත් කරන්න.")
+            elif app_sub in ("වෙනත් ගුරුවරුන්", "වෙනත්") and not app_sub_other.strip():
+                st.error("⚠️ 'වෙනත් ගුරුවරුන්' සඳහා හේතුව ඇතුළත් කරන්න.")
             else:
                 row = pd.DataFrame(
                     [
@@ -452,18 +497,18 @@ if nav == "📝 ඇතුළත් කිරීම":
                             "DOB": dob.strftime("%Y-%m-%d") if dob else "",
                             "Phone": phone.strip(),
                             "Address": address.strip(),
-                            "Other_Details": other_details.strip(),
                             "Qualification": qual,
                             "First_Appointment_Date": first_date.strftime("%Y-%m-%d") if first_date else "",
                             "Total_Service_Duration": total_dur,
                             "Present_School_Date": sch_date.strftime("%Y-%m-%d") if sch_date else "",
                             "School_Service_Duration": sch_dur,
                             "Appointment_Subject": app_sub,
-                            "Appointment_Subject_Other": app_sub_other.strip() if app_sub == "වෙනත්" else "",
+                            "Appointment_Subject_Other": app_sub_other.strip() if app_sub in ("වෙනත් ගුරුවරුන්", "වෙනත්") else "",
                             "Other_Subject_1": "" if os1 == "නැත" else os1,
                             "Other_Subject_2": "" if os2 == "නැත" else os2,
                             "Other_Subject_3": "" if os3 == "නැත" else os3,
                             "Transfer_Request": transfer,
+                            "Other_Details": other_details.strip(),
                         }
                     ]
                 )
@@ -476,8 +521,11 @@ if nav == "📝 ඇතුළත් කිරීම":
             st.session_state["reset_id"] += 1
             st.rerun()
 
-elif nav == "📋 නාමලේඛනය & A4 Print":
-    st.subheader("📋 ගුරු නාමලේඛනය & A4 Landscape Print")
+# ---------------------------------------------------------
+# 2. RECORDS & PRINT (A3 FULL SHEET + A4 SELECTED FIELDS)
+# ---------------------------------------------------------
+elif nav == "📋 නාමලේඛනය & Print":
+    st.subheader("📋 ගුරු නාමලේඛනය සහ Print (A3 & A4 Landscape)")
     if df_teachers.empty:
         st.info("දත්ත නැත.")
     else:
@@ -511,28 +559,57 @@ elif nav == "📋 නාමලේඛනය & A4 Print":
             st.success("✅ Save විය.")
 
         st.divider()
-        default_cols = [
-            "Census_No",
-            "Division",
-            "School",
-            "Teacher_Name",
-            "NIC",
-            "Appointment_Subject",
-            "Other_Subject_1",
-            "Other_Subject_2",
-            "Other_Subject_3",
-            "Total_Service_Duration",
-            "School_Service_Duration",
-            "Transfer_Request",
-        ]
-        sel_cols = st.multiselect(
-            "A4 Landscape Print සඳහා Fields තෝරන්න:",
-            options=TEACHER_COLS,
-            default=[c for c in default_cols if c in TEACHER_COLS],
+        st.markdown("### 🖨️ Print වාර්තා ලබාගැනීම")
+        print_mode = st.radio(
+            "Print ක්‍රමය තෝරන්න:",
+            [
+                "📄 A4 Landscape (තෝරාගත් Fields පමණක්)",
+                "🗞️ A3 Landscape (මුළු Sheet එකම - සියලුම Fields)",
+            ],
+            horizontal=True,
         )
-        if sel_cols and not edited.empty:
-            components.html(build_print_html(edited, sel_cols), height=460, scrolling=True)
 
+        if print_mode == "🗞️ A3 Landscape (මුළු Sheet එකම - සියලුම Fields)":
+            full_cols = [c for c in TEACHER_COLS if c != "Timestamp"]
+            if not edited.empty:
+                components.html(
+                    build_print_html(edited, full_cols, paper_size="A3 landscape", font_px=8, title_suffix="A3 Landscape - Full Sheet"),
+                    height=500,
+                    scrolling=True,
+                )
+        else:
+            default_a4_cols = [
+                "Census_No",
+                "Division",
+                "School",
+                "Teacher_Name",
+                "NIC",
+                "Appointment_Subject",
+                "Appointment_Subject_Other",
+                "Other_Subject_1",
+                "Other_Subject_2",
+                "Other_Subject_3",
+                "Total_Service_Duration",
+                "School_Service_Duration",
+                "Transfer_Request",
+            ]
+            selectable = [c for c in TEACHER_COLS if c != "Timestamp"]
+            sel_cols = st.multiselect(
+                "A4 Landscape Print සඳහා අවශ්‍ය Fields තෝරන්න:",
+                options=selectable,
+                default=[c for c in default_a4_cols if c in selectable],
+                format_func=lambda x: f"{COL_LABELS_SI.get(x, x)} ({x})",
+            )
+            if sel_cols and not edited.empty:
+                components.html(
+                    build_print_html(edited, sel_cols, paper_size="A4 landscape", font_px=10, title_suffix="A4 Landscape"),
+                    height=500,
+                    scrolling=True,
+                )
+
+# ---------------------------------------------------------
+# 3. SCHOOLS & CENSUS
+# ---------------------------------------------------------
 elif nav == "🏫 පාසල් & සංගණන":
     st.subheader("🏫 පාසල් සහ සංගණන අංක")
     c1, c2, c3, c4 = st.columns([2, 3, 2, 1.5])
@@ -557,6 +634,9 @@ elif nav == "🏫 පාසල් & සංගණන":
         save_schools(ed_s)
         st.success("✅ Save විය.")
 
+# ---------------------------------------------------------
+# 4. MASTER DROPDOWNS
+# ---------------------------------------------------------
 elif nav == "⚙️ Master Dropdowns":
     st.subheader("⚙️ Single Master Dropdown Lists")
     c1, c2 = st.columns(2)
@@ -577,6 +657,9 @@ elif nav == "⚙️ Master Dropdowns":
         save_lists(new_l, update_session=True)
         st.success("✅ Save විය.")
 
+# ---------------------------------------------------------
+# 5. EXCEL UPLOAD
+# ---------------------------------------------------------
 elif nav == "📤 Excel Upload":
     st.subheader("📤 Excel (.xlsx) Bulk Upload")
     up = st.file_uploader("Excel ගොනුව තෝරන්න", type=["xlsx"])
@@ -608,6 +691,8 @@ elif nav == "📤 Excel Upload":
                             subs.add(p.strip())
             if subs:
                 lists_dict["Subjects"] = sorted(list(set(lists_dict["Subjects"] + list(subs))))
+            if "වෙනත් ගුරුවරුන්" not in lists_dict["Subjects"]:
+                lists_dict["Subjects"].append("වෙනත් ගුරුවරුන්")
             save_lists(lists_dict, update_session=True)
 
             if c_sch:
