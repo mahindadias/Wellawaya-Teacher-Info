@@ -445,7 +445,6 @@ def parse_dob_from_nic(nic_val: str) -> date | None:
     if days < 1 or days > max_days:
         return None
 
-    # Sri Lanka NIC day-of-year treats Feb as 29 days in non-leap years for days > 59
     if not is_leap and days > 59:
         days -= 1
 
@@ -521,6 +520,7 @@ def enrich_teachers_df(df_t: pd.DataFrame) -> pd.DataFrame:
 
 
 def deduplicate_teachers_df(df_t: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Keep all rows without NIC; only deduplicate non-empty NICs."""
     if df_t is None or df_t.empty:
         return pd.DataFrame(columns=TEACHER_COLS), 0
     work = enrich_teachers_df(df_t)
@@ -625,11 +625,16 @@ def load_sheet_data():
     t_vals = ws_t.get_all_values()
     if len(t_vals) > 1:
         raw_hdrs = [str(h).strip() for h in t_vals[0]]
-        df_t = pd.DataFrame(
-            [(list(r) + [""] * len(raw_hdrs))[: len(raw_hdrs)] for r in t_vals[1:]],
-            columns=raw_hdrs,
-        )
-        df_t = enrich_teachers_df(df_t)
+        non_empty_rows = [
+            (list(r) + [""] * len(raw_hdrs))[: len(raw_hdrs)]
+            for r in t_vals[1:]
+            if any(str(x).strip() for x in r)
+        ]
+        if non_empty_rows:
+            df_t = pd.DataFrame(non_empty_rows, columns=raw_hdrs)
+            df_t = enrich_teachers_df(df_t)
+        else:
+            df_t = pd.DataFrame(columns=TEACHER_COLS)
     else:
         df_t = pd.DataFrame(columns=TEACHER_COLS)
 
@@ -637,11 +642,12 @@ def load_sheet_data():
     s_vals = ws_s.get_all_values()
     if len(s_vals) > 1:
         s_hdrs = [str(h).strip() for h in s_vals[0]]
-        df_s = pd.DataFrame(
-            [(list(r) + [""] * len(s_hdrs))[: len(s_hdrs)] for r in s_vals[1:]],
-            columns=s_hdrs,
-        )
-        df_s = df_s.reindex(columns=["Division", "School", "Census_No"], fill_value="").fillna("").astype(str)
+        non_empty_s = [
+            (list(r) + [""] * len(s_hdrs))[: len(s_hdrs)]
+            for r in s_vals[1:]
+            if any(str(x).strip() for x in r)
+        ]
+        df_s = pd.DataFrame(non_empty_s, columns=s_hdrs).reindex(columns=["Division", "School", "Census_No"], fill_value="").fillna("").astype(str) if non_empty_s else pd.DataFrame(columns=["Division", "School", "Census_No"])
     else:
         df_s = pd.DataFrame(columns=["Division", "School", "Census_No"])
 
@@ -1020,6 +1026,7 @@ if "loaded" not in st.session_state:
         st.stop()
 
 st.session_state.setdefault("reset_id", 0)
+st.session_state.setdefault("search_reset_id", 0)
 st.session_state.setdefault("nav", "📝 ඇතුළත් කිරීම")
 
 with st.sidebar:
@@ -1062,6 +1069,7 @@ df_teachers = enrich_teachers_df(st.session_state["df_teachers"])
 df_schools = st.session_state["df_schools"]
 lists_dict = st.session_state["lists_dict"]
 rid = st.session_state["reset_id"]
+srid = st.session_state["search_reset_id"]
 
 if nav == "📝 ඇතුළත් කිරීම":
     st.subheader("📝 ගුරු තොරතුරු ඇතුළත් කිරීමේ පෝරමය")
@@ -1198,14 +1206,22 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
         st.info("දත්ත නැත.")
     else:
         clean_df, _ = deduplicate_teachers_df(df_teachers)
+        top_bar1, top_bar2 = st.columns([4, 1])
+        with top_bar1:
+            st.caption(f"Sheet එකේ මුළු Teacher records: **{len(clean_df)}** (Filters නැති විට සියල්ල පෙන්වයි)")
+        with top_bar2:
+            if st.button("🧹 Reset Filters", use_container_width=True):
+                st.session_state["search_reset_id"] += 1
+                st.rerun()
+
         s1, s2, s3 = st.columns(3)
         with s1:
-            q_nic = st.text_input("🆔 ජා.හැ. අංකය (ID No / NIC)", placeholder="උදා: 945241519V").strip()
+            q_nic = st.text_input("🆔 ජා.හැ. අංකය (ID No / NIC)", placeholder="උදා: 945241519V", key=f"q_nic_{srid}").strip()
         with s2:
-            q_name = st.text_input("👤 ගුරුභවතාගේ නම", placeholder="නමේ කොටසක් ලියන්න...").strip()
+            q_name = st.text_input("👤 ගුරුභවතාගේ නම", placeholder="නමේ කොටසක් ලියන්න...", key=f"q_name_{srid}").strip()
         with s3:
             school_opts = sorted({normalize_school_label(x) for x in clean_df["School"].unique()})
-            q_schools = st.multiselect("🏫 පාසල් (කිහිපයක් තෝරන්න පුළුවන්)", school_opts, placeholder="සියල්ල...")
+            q_schools = st.multiselect("🏫 පාසල් (කිහිපයක් තෝරන්න පුළුවන්)", school_opts, placeholder="සියල්ල...", key=f"q_sch_{srid}")
 
         s4, s5, s6 = st.columns([2.5, 1.25, 1.25])
         with s4:
@@ -1216,23 +1232,24 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
                 "📚 පත්වීම් විෂය පමණක් (Appointment_Subject — කිහිපයක් තෝරන්න පුළුවන්)",
                 subj_unique,
                 placeholder="සියල්ල...",
+                key=f"q_sub_{srid}",
             )
         with s5:
             gender_unique = sorted([x for x in clean_df["Gender"].unique() if str(x).strip()])
-            q_genders = st.multiselect("⚧ Gender", gender_unique, placeholder="සියල්ල...")
+            q_genders = st.multiselect("⚧ Gender", gender_unique, placeholder="සියල්ල...", key=f"q_gen_{srid}")
         with s6:
-            q_divs = st.multiselect("📍 කොට්ඨාස", lists_dict["Divisions"], placeholder="සියල්ල...")
+            q_divs = st.multiselect("📍 කොට්ඨාස", lists_dict["Divisions"], placeholder="සියල්ල...", key=f"q_div_{srid}")
 
         st.markdown("**📅 විශ්‍රාම යන දිනය (Pension Date) සහ පාසලේ සේවා කාලය අනුව Search:**")
         r1, r2, r3, r4 = st.columns([1.5, 1.5, 1.5, 1.5])
         with r1:
-            q_ret_from = st.date_input("Pension Date සිට", value=None, min_value=date(1990, 1, 1), max_value=date(2100, 12, 31), key="q_ret_from")
+            q_ret_from = st.date_input("Pension Date සිට", value=None, min_value=date(1990, 1, 1), max_value=date(2100, 12, 31), key=f"q_ret_from_{srid}")
         with r2:
-            q_ret_to = st.date_input("Pension Date දක්වා", value=None, min_value=date(1990, 1, 1), max_value=date(2100, 12, 31), key="q_ret_to")
+            q_ret_to = st.date_input("Pension Date දක්වා", value=None, min_value=date(1990, 1, 1), max_value=date(2100, 12, 31), key=f"q_ret_to_{srid}")
         with r3:
-            q_sch_min_yrs = st.number_input("පාසල් සේවා කාලය Min (වසර)", min_value=0.0, max_value=50.0, value=0.0, step=0.5, key="q_sch_min")
+            q_sch_min_yrs = st.number_input("පාසල් සේවා කාලය Min (වසර)", min_value=0.0, max_value=50.0, value=0.0, step=0.5, key=f"q_sch_min_{srid}")
         with r4:
-            q_sch_max_yrs = st.number_input("පාසල් සේවා කාලය Max (වසර, 0=සීමාවක් නැත)", min_value=0.0, max_value=50.0, value=0.0, step=0.5, key="q_sch_max")
+            q_sch_max_yrs = st.number_input("පාසල් සේවා කාලය Max (වසර, 0=සීමාවක් නැත)", min_value=0.0, max_value=50.0, value=0.0, step=0.5, key=f"q_sch_max_{srid}")
 
         res_df = clean_df.copy()
         if q_divs:
