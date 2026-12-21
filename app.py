@@ -54,11 +54,10 @@ st.markdown(
 )
 
 # =========================================================
-# Single Spreadsheet Configuration (Tabs inside 1 Sheet)
+# Single Sheet & Single Tab Configuration (Teachers only)
 # =========================================================
 SHEET_NAME = "Wellawaya_Teacher_Info"
-PRIMARY_WS_NAME = "Teachers"
-NORMALIZED_WS_NAME = "Normalized_Teachers"
+TEACHERS_WS_NAME = "Teachers"
 
 TEACHER_COLS = [
     "Timestamp",
@@ -85,31 +84,8 @@ TEACHER_COLS = [
     "Other_Details",
 ]
 
-NORMALIZED_COLS = [
-    "Serial_No",
-    "Census_No",
-    "Division",
-    "School",
-    "Teacher_Name",
-    "Gender",
-    "Appointed_Subject",
-    "Teaching_Subject",
-    "Other_Subject_1",
-    "Other_Subject_2",
-    "Other_Subject_3",
-    "Address",
-    "DOB",
-    "Qualification",
-    "NIC",
-    "First_Appointment_Date",
-    "School_Joined_Date",
-    "Phone",
-    "Other_Details",
-]
-
 COL_LABELS_SI = {
     "Timestamp": "ඇතුළත් කළ වේලාව",
-    "Serial_No": "අනු අංකය",
     "Division": "කොට්ඨාසය",
     "School": "පාසලේ නම",
     "Census_No": "සංගණන අංකය",
@@ -123,11 +99,8 @@ COL_LABELS_SI = {
     "First_Appointment_Date": "මුල් පත්වීම් දිනය",
     "Total_Service_Duration": "මුළු සේවා කාලය",
     "Present_School_Date": "පාසලට පැමිණි දිනය",
-    "School_Joined_Date": "පාසලට පැමිණි දිනය",
     "School_Service_Duration": "පාසලේ සේවා කාලය",
     "Appointment_Subject": "පත්වීම් විෂය",
-    "Appointed_Subject": "පත්වීම් විෂය",
-    "Teaching_Subject": "උගන්වන විෂය",
     "Appointment_Subject_Other": "වෙනත් ගුරුවරුන් හේතුව",
     "Other_Subject_1": "වෙනත් විෂය 1",
     "Other_Subject_2": "වෙනත් විෂය 2",
@@ -257,46 +230,10 @@ def ensure_ws(sh, title: str, headers: list[str], rows: int = 1000):
     return ws
 
 
-def teachers_to_normalized_df(df_t: pd.DataFrame) -> pd.DataFrame:
-    if df_t.empty:
-        return pd.DataFrame(columns=NORMALIZED_COLS)
-
-    rows = []
-    for idx, (_, r) in enumerate(df_t.iterrows(), start=1):
-        app_sub = str(r.get("Appointment_Subject", "")).strip()
-        app_other = str(r.get("Appointment_Subject_Other", "")).strip()
-        teaching_sub = app_other if (app_sub in ("වෙනත් ගුරුවරුන්", "වෙනත්") and app_other) else app_sub
-
-        rows.append(
-            {
-                "Serial_No": str(idx),
-                "Census_No": str(r.get("Census_No", "")).strip(),
-                "Division": str(r.get("Division", "")).strip(),
-                "School": str(r.get("School", "")).strip(),
-                "Teacher_Name": str(r.get("Teacher_Name", "")).strip(),
-                "Gender": str(r.get("Gender", "")).strip(),
-                "Appointed_Subject": app_sub,
-                "Teaching_Subject": teaching_sub,
-                "Other_Subject_1": str(r.get("Other_Subject_1", "")).strip(),
-                "Other_Subject_2": str(r.get("Other_Subject_2", "")).strip(),
-                "Other_Subject_3": str(r.get("Other_Subject_3", "")).strip(),
-                "Address": str(r.get("Address", "")).strip(),
-                "DOB": str(r.get("DOB", "")).strip(),
-                "Qualification": str(r.get("Qualification", "")).strip(),
-                "NIC": str(r.get("NIC", "")).strip(),
-                "First_Appointment_Date": str(r.get("First_Appointment_Date", "")).strip(),
-                "School_Joined_Date": str(r.get("Present_School_Date", "")).strip(),
-                "Phone": str(r.get("Phone", "")).strip(),
-                "Other_Details": str(r.get("Other_Details", "")).strip(),
-            }
-        )
-    return pd.DataFrame(rows, columns=NORMALIZED_COLS)
-
-
 def load_sheet_data():
     sh = get_sheet()
 
-    ws_t = ensure_ws(sh, PRIMARY_WS_NAME, TEACHER_COLS, rows=1000)
+    ws_t = ensure_ws(sh, TEACHERS_WS_NAME, TEACHER_COLS, rows=1000)
     t_vals = ws_t.get_all_values()
     if len(t_vals) > 1:
         raw_hdrs = [str(h).strip() for h in t_vals[0]]
@@ -310,21 +247,6 @@ def load_sheet_data():
         df_t = df_t[TEACHER_COLS].fillna("").astype(str)
     else:
         df_t = pd.DataFrame(columns=TEACHER_COLS)
-
-    ws_n = ensure_ws(sh, NORMALIZED_WS_NAME, NORMALIZED_COLS, rows=1000)
-    n_vals = ws_n.get_all_values()
-    if len(n_vals) > 1:
-        n_hdrs = [str(h).strip() for h in n_vals[0]]
-        df_n = pd.DataFrame(
-            [(list(r) + [""] * len(n_hdrs))[: len(n_hdrs)] for r in n_vals[1:]],
-            columns=n_hdrs,
-        )
-        for c in NORMALIZED_COLS:
-            if c not in df_n.columns:
-                df_n[c] = ""
-        df_n = df_n[NORMALIZED_COLS].fillna("").astype(str)
-    else:
-        df_n = teachers_to_normalized_df(df_t)
 
     ws_s = ensure_ws(sh, "Schools", ["Division", "School", "Census_No"], rows=300)
     s_vals = ws_s.get_all_values()
@@ -361,7 +283,7 @@ def load_sheet_data():
     if "වෙනත් ගුරුවරුන්" not in lists_dict["Subjects"]:
         lists_dict["Subjects"].append("වෙනත් ගුරුවරුන්")
 
-    return df_t, df_n, df_s, lists_dict
+    return df_t, df_s, lists_dict
 
 
 def save_lists(lists_dict, update_session=True):
@@ -376,25 +298,9 @@ def save_lists(lists_dict, update_session=True):
         st.session_state["lists_dict"] = lists_dict
 
 
-def save_normalized(df_n: pd.DataFrame):
+def save_teachers(df_t: pd.DataFrame):
     sh = get_sheet()
-    ws_n = ensure_ws(sh, NORMALIZED_WS_NAME, NORMALIZED_COLS, rows=1000)
-    df_clean = df_n.copy()
-    for c in NORMALIZED_COLS:
-        if c not in df_clean.columns:
-            df_clean[c] = ""
-    df_clean = df_clean[NORMALIZED_COLS].fillna("").astype(str)
-    if not df_clean.empty:
-        df_clean["Serial_No"] = [str(i) for i in range(1, len(df_clean) + 1)]
-    rows = [NORMALIZED_COLS] + df_clean.values.tolist()
-    ws_n.clear()
-    ws_n.update("A1", rows, value_input_option="USER_ENTERED")
-    st.session_state["df_normalized"] = df_clean.copy()
-
-
-def save_teachers(df_t: pd.DataFrame, sync_normalized: bool = True):
-    sh = get_sheet()
-    ws_t = ensure_ws(sh, PRIMARY_WS_NAME, TEACHER_COLS, rows=1000)
+    ws_t = ensure_ws(sh, TEACHERS_WS_NAME, TEACHER_COLS, rows=1000)
     df_clean = df_t.copy()
     for c in TEACHER_COLS:
         if c not in df_clean.columns:
@@ -405,8 +311,14 @@ def save_teachers(df_t: pd.DataFrame, sync_normalized: bool = True):
     ws_t.update("A1", rows, value_input_option="USER_ENTERED")
     st.session_state["df_teachers"] = df_clean.copy()
 
-    if sync_normalized:
-        save_normalized(teachers_to_normalized_df(df_clean))
+
+def append_teacher_row(row_dict: dict):
+    sh = get_sheet()
+    ws_t = ensure_ws(sh, TEACHERS_WS_NAME, TEACHER_COLS, rows=1000)
+    ordered = [str(row_dict.get(c, "")).strip() for c in TEACHER_COLS]
+    ws_t.append_row(ordered, value_input_option="USER_ENTERED")
+    cur_df = st.session_state.get("df_teachers", pd.DataFrame(columns=TEACHER_COLS))
+    st.session_state["df_teachers"] = pd.concat([cur_df, pd.DataFrame([ordered], columns=TEACHER_COLS)], ignore_index=True)
 
 
 def save_schools(df_s: pd.DataFrame):
@@ -474,9 +386,8 @@ def build_print_html(df_view, cols, paper_size="A4 landscape", font_px=10, title
 
 if "loaded" not in st.session_state:
     try:
-        t_df, n_df, s_df, l_dict = load_sheet_data()
+        t_df, s_df, l_dict = load_sheet_data()
         st.session_state["df_teachers"] = t_df
-        st.session_state["df_normalized"] = n_df
         st.session_state["df_schools"] = s_df
         st.session_state["lists_dict"] = l_dict
         st.session_state["loaded"] = True
@@ -497,6 +408,7 @@ with st.sidebar:
         "ප්‍රධාන මෙනුව",
         [
             "📝 ඇතුළත් කිරීම",
+            "🔍 සෙවීම (Search Only)",
             "📋 නාමලේඛනය & Print",
             "🏫 පාසල් & සංගණන",
             "⚙️ Master Dropdowns",
@@ -506,11 +418,10 @@ with st.sidebar:
     )
     st.divider()
     st.caption(f"Sheet: **{SHEET_NAME}**")
-    st.caption(f"Tabs: `{PRIMARY_WS_NAME}` & `{NORMALIZED_WS_NAME}`")
+    st.caption(f"Tab: **{TEACHERS_WS_NAME}** (Single Tab)")
     if st.button("🔄 Sheet Reload", use_container_width=True):
-        t_df, n_df, s_df, l_dict = load_sheet_data()
+        t_df, s_df, l_dict = load_sheet_data()
         st.session_state["df_teachers"] = t_df
-        st.session_state["df_normalized"] = n_df
         st.session_state["df_schools"] = s_df
         st.session_state["lists_dict"] = l_dict
         st.toast("Sheet data reloaded")
@@ -528,27 +439,15 @@ st.markdown(
 enable_keyboard_nav()
 
 df_teachers = st.session_state["df_teachers"]
-df_normalized = st.session_state["df_normalized"]
 df_schools = st.session_state["df_schools"]
 lists_dict = st.session_state["lists_dict"]
 rid = st.session_state["reset_id"]
 
 # ---------------------------------------------------------
-# 1. ENTRY FORM (Single Google Sheet, Dual/Single Tab)
+# 1. ENTRY FORM (Teachers tab only)
 # ---------------------------------------------------------
 if nav == "📝 ඇතුළත් කිරීම":
-    st.subheader("📝 ගුරු තොරතුරු ඇතුළත් කිරීමේ පෝරමය")
-
-    save_target = st.radio(
-        "Save කරන්නේ කුමන Tab එකටද? (එකම Google Sheet එක ඇතුළේ — File දෙකක් නැත)",
-        [
-            "🔄 Tabs දෙකටම (Teachers + Normalized_Teachers)",
-            "1️⃣ Teachers tab එකට පමණක්",
-            "2️⃣ Normalized_Teachers tab එකට පමණක්",
-        ],
-        horizontal=True,
-        key=f"save_target_{rid}",
-    )
+    st.subheader("📝 ගුරු තොරතුරු ඇතුළත් කිරීමේ පෝරමය (Teachers Tab පමණි)")
 
     divs = lists_dict["Divisions"]
     c1, c2, c3 = st.columns([2, 3, 2])
@@ -652,46 +551,9 @@ if nav == "📝 ඇතුළත් කිරීම":
                     "Transfer_Request": transfer,
                     "Other_Details": other_details.strip(),
                 }
-                new_t_df = pd.concat([df_teachers, pd.DataFrame([row_dict])], ignore_index=True)
-
-                if "දෙකටම" in save_target:
-                    save_teachers(new_t_df, sync_normalized=True)
-                    msg = "✅ Teachers සහ Normalized_Teachers tabs දෙකටම Save විය."
-                elif "1️⃣" in save_target:
-                    save_teachers(new_t_df, sync_normalized=False)
-                    msg = "✅ Teachers tab එකට පමණක් Save විය."
-                else:
-                    teaching_sub = (
-                        row_dict["Appointment_Subject_Other"]
-                        if (row_dict["Appointment_Subject"] in ("වෙනත් ගුරුවරුන්", "වෙනත්") and row_dict["Appointment_Subject_Other"])
-                        else row_dict["Appointment_Subject"]
-                    )
-                    norm_row = {
-                        "Serial_No": str(len(df_normalized) + 1),
-                        "Census_No": row_dict["Census_No"],
-                        "Division": row_dict["Division"],
-                        "School": row_dict["School"],
-                        "Teacher_Name": row_dict["Teacher_Name"],
-                        "Gender": row_dict["Gender"],
-                        "Appointed_Subject": row_dict["Appointment_Subject"],
-                        "Teaching_Subject": teaching_sub,
-                        "Other_Subject_1": row_dict["Other_Subject_1"],
-                        "Other_Subject_2": row_dict["Other_Subject_2"],
-                        "Other_Subject_3": row_dict["Other_Subject_3"],
-                        "Address": row_dict["Address"],
-                        "DOB": row_dict["DOB"],
-                        "Qualification": row_dict["Qualification"],
-                        "NIC": row_dict["NIC"],
-                        "First_Appointment_Date": row_dict["First_Appointment_Date"],
-                        "School_Joined_Date": row_dict["Present_School_Date"],
-                        "Phone": row_dict["Phone"],
-                        "Other_Details": row_dict["Other_Details"],
-                    }
-                    save_normalized(pd.concat([df_normalized, pd.DataFrame([norm_row])], ignore_index=True))
-                    msg = "✅ Normalized_Teachers tab එකට පමණක් Save විය."
-
+                append_teacher_row(row_dict)
                 st.session_state["reset_id"] += 1
-                st.success(f"{msg} Dates ඇතුළු සියලුම fields clear විය.")
+                st.success(f"✅ `{SHEET_NAME}` → `{TEACHERS_WS_NAME}` tab එකට Save විය. Fields clear විය.")
                 st.rerun()
     with b2:
         if st.button("🧹 Clear Form", use_container_width=True):
@@ -699,32 +561,61 @@ if nav == "📝 ඇතුළත් කිරීම":
             st.rerun()
 
 # ---------------------------------------------------------
-# 2. RECORDS & PRINT (A3 FULL SHEET + A4 SELECTED FIELDS)
+# 2. SEARCH ONLY BAR (NO EDIT / NO DELETE)
+# ---------------------------------------------------------
+elif nav == "🔍 සෙවීම (Search Only)":
+    st.subheader("🔍 ගුරු තොරතුරු සෙවීම (Search Only)")
+    st.caption("මෙම පිටුව සෙවීම සඳහා පමණි — දත්ත වෙනස් කිරීම හෝ මැකීම සිදු නොවේ.")
+
+    if df_teachers.empty:
+        st.info("දත්ත නැත.")
+    else:
+        s_col1, s_col2 = st.columns([3, 1])
+        with s_col1:
+            search_text = st.text_input(
+                "Search Bar (නම / NIC / පාසල / සංගණන අංකය / විෂය / දුරකථන අංකය)",
+                placeholder="උදා: 945241519V හෝ වෙහෙරයාය හෝ ගණිතය...",
+            )
+        with s_col2:
+            search_div = st.selectbox("කොට්ඨාසය", ["සියල්ල"] + lists_dict["Divisions"])
+
+        res_df = df_teachers.copy()
+        if search_div != "සියල්ල":
+            res_df = res_df[res_df["Division"] == search_div]
+
+        q = search_text.strip().lower()
+        if q:
+            mask = pd.Series(False, index=res_df.index)
+            for c in TEACHER_COLS:
+                mask = mask | res_df[c].astype(str).str.lower().str.contains(q, na=False, regex=False)
+            res_df = res_df[mask]
+
+        st.markdown(f"**හමු වූ වාර්තා ගණන:** {len(res_df)}")
+        display_cols = [c for c in TEACHER_COLS if c != "Timestamp"]
+        st.dataframe(
+            res_df[display_cols].rename(columns=COL_LABELS_SI),
+            use_container_width=True,
+            hide_index=True,
+            height=460,
+        )
+
+# ---------------------------------------------------------
+# 3. RECORDS & PRINT (A3 FULL SHEET + A4 CUSTOM FIELDS)
 # ---------------------------------------------------------
 elif nav == "📋 නාමලේඛනය & Print":
-    st.subheader("📋 ගුරු නාමලේඛනය සහ Print (A3 & A4 Landscape)")
-
-    view_tab = st.radio(
-        "බලන්නේ කුමන Tab එකද?",
-        [f"1️⃣ {PRIMARY_WS_NAME}", f"2️⃣ {NORMALIZED_WS_NAME}"],
-        horizontal=True,
-    )
-    is_norm = "2️⃣" in view_tab
-    active_df = df_normalized if is_norm else df_teachers
-    active_cols = NORMALIZED_COLS if is_norm else TEACHER_COLS
-
-    if active_df.empty:
+    st.subheader("📋 ගුරු නාමලේඛනය සහ Print (A3 Full & A4 Custom Fields)")
+    if df_teachers.empty:
         st.info("දත්ත නැත.")
     else:
         f1, f2, f3 = st.columns(3)
         with f1:
             fd = st.selectbox("කොට්ඨාසය", ["සියල්ල"] + lists_dict["Divisions"])
         with f2:
-            fs = st.selectbox("පාසල", ["සියල්ල"] + sorted(active_df["School"].dropna().unique().tolist()))
+            fs = st.selectbox("පාසල", ["සියල්ල"] + sorted(df_teachers["School"].dropna().unique().tolist()))
         with f3:
             fq = st.text_input("නම / NIC සොයන්න")
 
-        view_df = active_df.copy()
+        view_df = df_teachers.copy()
         if fd != "සියල්ල":
             view_df = view_df[view_df["Division"] == fd]
         if fs != "සියල්ල":
@@ -738,18 +629,11 @@ elif nav == "📋 නාමලේඛනය & Print":
 
         edited = st.data_editor(view_df, num_rows="dynamic", use_container_width=True)
         if st.button("💾 Save Table Changes", type="primary"):
-            if is_norm:
-                if fd == "සියල්ල" and fs == "සියල්ල" and not fq.strip():
-                    save_normalized(edited)
-                else:
-                    rem = df_normalized.drop(view_df.index)
-                    save_normalized(pd.concat([rem, edited], ignore_index=True))
+            if fd == "සියල්ල" and fs == "සියල්ල" and not fq.strip():
+                save_teachers(edited)
             else:
-                if fd == "සියල්ල" and fs == "සියල්ල" and not fq.strip():
-                    save_teachers(edited, sync_normalized=True)
-                else:
-                    rem = df_teachers.drop(view_df.index)
-                    save_teachers(pd.concat([rem, edited], ignore_index=True), sync_normalized=True)
+                rem = df_teachers.drop(view_df.index)
+                save_teachers(pd.concat([rem, edited], ignore_index=True))
             st.success("✅ Save විය.")
 
         st.divider()
@@ -757,18 +641,18 @@ elif nav == "📋 නාමලේඛනය & Print":
         print_mode = st.radio(
             "Print ක්‍රමය තෝරන්න:",
             [
-                "📄 A4 Landscape (තෝරාගත් Fields පමණක්)",
+                "📄 A4 Landscape (ඔයා තෝරන Fields පමණක්)",
                 "🗞️ A3 Landscape (මුළු Sheet එකම - සියලුම Fields)",
             ],
             horizontal=True,
         )
 
         if print_mode == "🗞️ A3 Landscape (මුළු Sheet එකම - සියලුම Fields)":
-            full_cols = [c for c in active_cols if c != "Timestamp"]
+            full_cols = [c for c in TEACHER_COLS if c != "Timestamp"]
             if not edited.empty:
                 components.html(
-                    build_print_html(edited, full_cols, paper_size="A3 landscape", font_px=8, title_suffix="A3 Landscape - Full Sheet"),
-                    height=500,
+                    build_print_html(edited, full_cols, paper_size="A3 landscape", font_px=7.5, title_suffix="A3 Landscape - Full Sheet"),
+                    height=520,
                     scrolling=True,
                 )
         else:
@@ -778,15 +662,16 @@ elif nav == "📋 නාමලේඛනය & Print":
                 "School",
                 "Teacher_Name",
                 "NIC",
-                "Appointment_Subject" if not is_norm else "Appointed_Subject",
+                "Appointment_Subject",
+                "Appointment_Subject_Other",
                 "Other_Subject_1",
                 "Other_Subject_2",
                 "Other_Subject_3",
-                "Total_Service_Duration" if not is_norm else "Teaching_Subject",
-                "School_Service_Duration" if not is_norm else "School_Joined_Date",
-                "Transfer_Request" if not is_norm else "Phone",
+                "Total_Service_Duration",
+                "School_Service_Duration",
+                "Transfer_Request",
             ]
-            selectable = [c for c in active_cols if c != "Timestamp"]
+            selectable = [c for c in TEACHER_COLS if c != "Timestamp"]
             sel_cols = st.multiselect(
                 "A4 Landscape Print සඳහා අවශ්‍ය Fields තෝරන්න:",
                 options=selectable,
@@ -796,12 +681,12 @@ elif nav == "📋 නාමලේඛනය & Print":
             if sel_cols and not edited.empty:
                 components.html(
                     build_print_html(edited, sel_cols, paper_size="A4 landscape", font_px=10, title_suffix="A4 Landscape"),
-                    height=500,
+                    height=520,
                     scrolling=True,
                 )
 
 # ---------------------------------------------------------
-# 3. SCHOOLS & CENSUS
+# 4. SCHOOLS & CENSUS
 # ---------------------------------------------------------
 elif nav == "🏫 පාසල් & සංගණන":
     st.subheader("🏫 පාසල් සහ සංගණන අංක")
@@ -828,7 +713,7 @@ elif nav == "🏫 පාසල් & සංගණන":
         st.success("✅ Save විය.")
 
 # ---------------------------------------------------------
-# 4. MASTER DROPDOWNS
+# 5. MASTER DROPDOWNS
 # ---------------------------------------------------------
 elif nav == "⚙️ Master Dropdowns":
     st.subheader("⚙️ Single Master Dropdown Lists")
@@ -851,7 +736,7 @@ elif nav == "⚙️ Master Dropdowns":
         st.success("✅ Save විය.")
 
 # ---------------------------------------------------------
-# 5. EXCEL UPLOAD
+# 6. EXCEL UPLOAD
 # ---------------------------------------------------------
 elif nav == "📤 Excel Upload":
     st.subheader("📤 Excel (.xlsx) Bulk Upload")
@@ -955,5 +840,5 @@ elif nav == "📤 Excel Upload":
                             pass
                 recs.append(rec)
 
-            save_teachers(pd.concat([df_teachers, pd.DataFrame(recs)], ignore_index=True), sync_normalized=True)
-            st.success(f"✅ {len(recs)} rows uploaded (Teachers + Normalized_Teachers synced).")
+            save_teachers(pd.concat([df_teachers, pd.DataFrame(recs)], ignore_index=True))
+            st.success(f"✅ {len(recs)} rows uploaded to `{TEACHERS_WS_NAME}`.")
