@@ -8,20 +8,20 @@ import streamlit.components.v1 as components
 from google.oauth2.service_account import Credentials
 
 st.set_page_config(
-    page_title="වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය - Dual Sheet ගුරු පද්ධතිය",
+    page_title="වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය - ගුරු තොරතුරු පද්ධතිය",
     page_icon="📋",
     layout="wide",
 )
 
 # =========================================================
-# 1. Google Sheets Configuration (Sheet 1 & Sheet 2)
+# 1. Single Google Sheet Configuration (Tabs inside 1 Sheet)
 # =========================================================
-SHEET_PRIMARY_NAME = "Wellawaya_Teacher_Info"
-SHEET_SECONDARY_NAME = "guru thorathuru systam 12-20 - Normalized"
+SHEET_NAME = "Wellawaya_Teacher_Info"
 
 PRIMARY_TEACHERS_WS = "Teachers"
-PRIMARY_SCHOOLS_WS = "Schools"
-PRIMARY_LISTS_WS = "Lists"
+SECONDARY_TEACHERS_WS = "Normalized_Teachers"  # Sheet එක ඇතුළේම අලුත් Tab එක
+SCHOOLS_WS = "Schools"
+LISTS_WS = "Lists"
 
 PRIMARY_HEADERS = [
     "Timestamp",
@@ -102,6 +102,7 @@ DEFAULT_SUBJECTS = [
     "සෞන්දර්ය (සංගීතය / නර්තනය / චිත්‍ර)",
     "ප්‍රාථමික අධ්‍යාපනය",
     "වෙනත්",
+    "වෙනත් ගුරුවරුන්",
 ]
 DEFAULT_QUALIFICATIONS = [
     "ජාතික අධ්‍යාපන විද්‍යාපීඨ ඩිප්ලෝමා (NCOE)",
@@ -145,8 +146,24 @@ def load_gcp_credentials() -> Credentials:
     return Credentials.from_service_account_info(info, scopes=SCOPES)
 
 
-def get_client():
-    return gspread.authorize(load_gcp_credentials())
+def get_spreadsheet():
+    creds = load_gcp_credentials()
+    client = gspread.authorize(creds)
+    return client.open(SHEET_NAME)
+
+
+def ensure_worksheet(ss, title: str, headers: list[str]):
+    try:
+        ws = ss.worksheet(title)
+    except gspread.WorksheetNotFound:
+        ws = ss.add_worksheet(title=title, rows=1000, cols=max(20, len(headers)))
+        ws.append_row(headers, value_input_option="USER_ENTERED")
+        return ws
+
+    existing_hdrs = [str(h).strip() for h in ws.row_values(1)]
+    if not existing_hdrs:
+        ws.update("A1", [headers], value_input_option="USER_ENTERED")
+    return ws
 
 
 def calc_service_duration(start_str: str) -> str:
@@ -172,100 +189,76 @@ def calc_service_duration(start_str: str) -> str:
     return ""
 
 
-def get_secondary_worksheet(ss):
-    titles = [ws.title for ws in ss.worksheets()]
-    if PRIMARY_TEACHERS_WS in titles:
-        return ss.worksheet(PRIMARY_TEACHERS_WS)
-    return ss.worksheet(titles[0])
+def parse_worksheet_df(ws, fallback_headers: list[str], skip_timestamp_only: bool = False) -> pd.DataFrame:
+    vals = ws.get_all_values()
+    if not vals:
+        return pd.DataFrame(columns=fallback_headers + ["_row_num"])
+    hdrs = [str(h).strip() for h in vals[0]] or fallback_headers
+    rows = []
+    for idx, r in enumerate(vals[1:], start=2):
+        padded = (list(r) + [""] * len(hdrs))[: len(hdrs)]
+        if skip_timestamp_only:
+            non_ts = [padded[i].strip() for i in range(len(hdrs)) if hdrs[i] != "Timestamp"]
+            if not any(non_ts):
+                continue
+        else:
+            if not any(x.strip() for x in padded):
+                continue
+        rec = {hdrs[i]: padded[i].strip() for i in range(len(hdrs))}
+        rec["_row_num"] = idx
+        rows.append(rec)
+    return pd.DataFrame(rows) if rows else pd.DataFrame(columns=hdrs + ["_row_num"])
 
 
-@st.cache_data(ttl=120, show_spinner="Sheet දෙකේම දත්ත ලබාගනිමින් පවතී...")
-def load_dual_data():
-    gc = get_client()
-    status = {"primary_ok": False, "secondary_ok": False, "errors": []}
+@st.cache_data(ttl=120, show_spinner="Wellawaya_Teacher_Info දත්ත ලබාගනිමින් පවතී...")
+def load_single_sheet_data():
+    ss = get_spreadsheet()
 
-    # --- Primary: Wellawaya_Teacher_Info ---
-    primary_df = pd.DataFrame(columns=PRIMARY_HEADERS + ["_row_num"])
+    ws_primary = ensure_worksheet(ss, PRIMARY_TEACHERS_WS, PRIMARY_HEADERS)
+    ws_secondary = ensure_worksheet(ss, SECONDARY_TEACHERS_WS, SECONDARY_HEADERS)
+
+    primary_df = parse_worksheet_df(ws_primary, PRIMARY_HEADERS, skip_timestamp_only=True)
+    secondary_df = parse_worksheet_df(ws_secondary, SECONDARY_HEADERS, skip_timestamp_only=False)
+
+    # Schools tab
     schools_records = []
+    try:
+        ws_s = ss.worksheet(SCHOOLS_WS)
+        s_vals = ws_s.get_all_values()
+        if len(s_vals) > 1:
+            sh = [str(h).strip() for h in s_vals[0]]
+            for r in s_vals[1:]:
+                if any(str(c).strip() for c in r):
+                    p = (list(r) + [""] * len(sh))[: len(sh)]
+                    schools_records.append({sh[i]: p[i].strip() for i in range(len(sh))})
+    except gspread.WorksheetNotFound:
+        pass
+
+    # Lists tab
     lists_dict = {
         "Divisions": list(DEFAULT_DIVISIONS),
         "Subjects": list(DEFAULT_SUBJECTS),
         "Qualifications": list(DEFAULT_QUALIFICATIONS),
         "Transfer_Types": list(DEFAULT_TRANSFER_TYPES),
     }
-
     try:
-        ss1 = gc.open(SHEET_PRIMARY_NAME)
-        ws1 = ss1.worksheet(PRIMARY_TEACHERS_WS)
-        vals1 = ws1.get_all_values()
-        if vals1:
-            hdrs1 = [str(h).strip() for h in vals1[0]]
-            rows1 = []
-            for idx, r in enumerate(vals1[1:], start=2):
-                padded = (list(r) + [""] * len(hdrs1))[: len(hdrs1)]
-                non_ts = [padded[i].strip() for i in range(len(hdrs1)) if hdrs1[i] != "Timestamp"]
-                if not any(non_ts):
-                    continue
-                rec = {hdrs1[i]: padded[i].strip() for i in range(len(hdrs1))}
-                rec["_row_num"] = idx
-                rows1.append(rec)
-            primary_df = pd.DataFrame(rows1) if rows1 else pd.DataFrame(columns=hdrs1 + ["_row_num"])
+        ws_l = ss.worksheet(LISTS_WS)
+        l_vals = ws_l.get_all_values()
+        if len(l_vals) > 1:
+            lh = [str(h).strip() for h in l_vals[0]]
+            for ci, cn in enumerate(lh):
+                if cn in lists_dict:
+                    items = [
+                        str(r[ci]).strip()
+                        for r in l_vals[1:]
+                        if ci < len(r) and str(r[ci]).strip()
+                    ]
+                    if items:
+                        lists_dict[cn] = list(dict.fromkeys(items))
+    except gspread.WorksheetNotFound:
+        pass
 
-        try:
-            ws_s = ss1.worksheet(PRIMARY_SCHOOLS_WS)
-            s_vals = ws_s.get_all_values()
-            if len(s_vals) > 1:
-                sh = [str(h).strip() for h in s_vals[0]]
-                for r in s_vals[1:]:
-                    if any(str(c).strip() for c in r):
-                        p = (list(r) + [""] * len(sh))[: len(sh)]
-                        schools_records.append({sh[i]: p[i].strip() for i in range(len(sh))})
-        except gspread.WorksheetNotFound:
-            pass
-
-        try:
-            ws_l = ss1.worksheet(PRIMARY_LISTS_WS)
-            l_vals = ws_l.get_all_values()
-            if len(l_vals) > 1:
-                lh = [str(h).strip() for h in l_vals[0]]
-                for ci, cn in enumerate(lh):
-                    if cn in lists_dict:
-                        items = [
-                            str(r[ci]).strip()
-                            for r in l_vals[1:]
-                            if ci < len(r) and str(r[ci]).strip()
-                        ]
-                        if items:
-                            lists_dict[cn] = list(dict.fromkeys(items))
-        except gspread.WorksheetNotFound:
-            pass
-
-        status["primary_ok"] = True
-    except Exception as e:
-        status["errors"].append(f"Primary ({SHEET_PRIMARY_NAME}): {e}")
-
-    # --- Secondary: guru thorathuru systam 12-20 - Normalized ---
-    secondary_df = pd.DataFrame(columns=SECONDARY_HEADERS + ["_row_num"])
-    try:
-        ss2 = gc.open(SHEET_SECONDARY_NAME)
-        ws2 = get_secondary_worksheet(ss2)
-        vals2 = ws2.get_all_values()
-        if vals2:
-            hdrs2 = [str(h).strip() for h in vals2[0]]
-            rows2 = []
-            for idx, r in enumerate(vals2[1:], start=2):
-                padded = (list(r) + [""] * len(hdrs2))[: len(hdrs2)]
-                if not any(x.strip() for x in padded):
-                    continue
-                rec = {hdrs2[i]: padded[i].strip() for i in range(len(hdrs2))}
-                rec["_row_num"] = idx
-                rows2.append(rec)
-            secondary_df = pd.DataFrame(rows2) if rows2 else pd.DataFrame(columns=hdrs2 + ["_row_num"])
-        status["secondary_ok"] = True
-    except Exception as e:
-        status["errors"].append(f"Secondary ({SHEET_SECONDARY_NAME}): {e}")
-
-    return primary_df, secondary_df, pd.DataFrame(schools_records), lists_dict, status
+    return primary_df, secondary_df, pd.DataFrame(schools_records), lists_dict
 
 
 def build_excel_bytes(df: pd.DataFrame, paper_mode: str) -> bytes:
@@ -327,29 +320,23 @@ def build_printable_html(df: pd.DataFrame, paper_mode: str, title: str) -> str:
     """
 
 
-st.title("📋 වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය - Dual Sheet ගුරු තොරතුරු පද්ධතිය")
+st.title("📋 වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය - ගුරු තොරතුරු පද්ධතිය")
 
 top_l, top_r = st.columns([3, 1])
 with top_r:
-    if st.button("🔄 Reload Both Sheets", use_container_width=True):
+    if st.button("🔄 Sheet Reload", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
 
-primary_df, secondary_df, schools_df, lists_dict, status = load_dual_data()
+try:
+    primary_df, secondary_df, schools_df, lists_dict = load_single_sheet_data()
+except Exception as e:
+    st.error(f"Google Sheet සම්බන්ධ වීමේ දෝෂයක්: {e}")
+    st.stop()
 
-s1_col, s2_col = st.columns(2)
-s1_col.caption(
-    f"Sheet 1 (`{SHEET_PRIMARY_NAME}`): "
-    + ("✅ Connected" if status["primary_ok"] else "❌ Error")
-    + f" | Rows: {len(primary_df)}"
-)
-s2_col.caption(
-    f"Sheet 2 (`{SHEET_SECONDARY_NAME}`): "
-    + ("✅ Connected" if status["secondary_ok"] else "❌ Error")
-    + f" | Rows: {len(secondary_df)}"
-)
-for err in status["errors"]:
-    st.warning(err)
+c_info1, c_info2 = st.columns(2)
+c_info1.caption(f"Sheet: `{SHEET_NAME}` → Tab `{PRIMARY_TEACHERS_WS}`: {len(primary_df)} rows")
+c_info2.caption(f"Sheet: `{SHEET_NAME}` → Tab `{SECONDARY_TEACHERS_WS}`: {len(secondary_df)} rows")
 
 divisions_list = lists_dict["Divisions"]
 subjects_list = lists_dict["Subjects"]
@@ -378,24 +365,24 @@ for k in div_to_schools:
 
 tab_form, tab_report, tab_edit = st.tabs(
     [
-        "📝 නව ගුරු තොරතුරු ඇතුළත් කිරීම (Dual Sync)",
-        "📊 වාර්තා, සෙවීම සහ Print (A3 & A4 Landscape)",
+        "📝 නව ගුරු තොරතුරු ඇතුළත් කිරීම (Form)",
+        "📊 ගුරු නාමලේඛනය, සෙවීම සහ Print (A3 & A4 Landscape)",
         "✏️ තොරතුරු සංශෝධනය / මැකීම (Edit / Delete)",
     ]
 )
 
 # =========================================================
-# TAB 1: Dual Sheet Entry Form
+# TAB 1: Entry Form (Single Google Sheet, Dual/Single Tab)
 # =========================================================
 with tab_form:
-    st.subheader("📝 නව ගුරු තොරතුරු ඇතුළත් කිරීම (Sheet දෙකටම එකවර)")
+    st.subheader("📝 නව ගුරු තොරතුරු ඇතුළත් කිරීමේ පෝරමය")
 
-    sync_mode = st.radio(
-        "Save කරන්නේ කුමන Sheet එකටද?",
+    save_mode = st.radio(
+        "Save කරන්නේ කුමන Tab එකටද? (එකම Google Sheet එක ඇතුළේ)",
         [
-            "🔄 Sheet දෙකටම එකවර Save කරන්න (Recommended)",
-            "1️⃣ Wellawaya_Teacher_Info පමණක්",
-            "2️⃣ guru thorathuru systam 12-20 - Normalized පමණක්",
+            "🔄 Tabs දෙකටම එකවර (Teachers + Normalized_Teachers)",
+            "1️⃣ Teachers tab එකට පමණක්",
+            "2️⃣ Normalized_Teachers tab එකට පමණක්",
         ],
         horizontal=True,
     )
@@ -415,7 +402,7 @@ with tab_form:
         default_census = school_to_census.get(school_name, "")
     census_no = c3.text_input("සංගණන අංකය (Census_No)", value=default_census)
 
-    with st.form("dual_teacher_form", clear_on_submit=True):
+    with st.form("single_sheet_teacher_form", clear_on_submit=True):
         r1c1, r1c2, r1c3 = st.columns([2, 1, 1])
         teacher_name = r1c1.text_input("ගුරුභවතාගේ සම්පූර්ණ නම *")
         gender = r1c2.selectbox("Gender", GENDER_OPTIONS)
@@ -433,9 +420,9 @@ with tab_form:
         present_school_date = r3c2.date_input("වත්මන් පාසලට පැමිණි දිනය", value=date(2020, 1, 1), min_value=date(1975, 1, 1), max_value=date.today())
 
         r4c1, r4c2, r4c3 = st.columns(3)
-        app_subject = r4c1.selectbox("පත්වීම් විෂය (Appointed_Subject)", subjects_list)
+        app_subject = r4c1.selectbox("පත්වීම් විෂය (Appointment_Subject)", subjects_list)
         teaching_subject = r4c2.text_input("දැනට උගන්වන විෂය (Teaching_Subject)", value=app_subject)
-        app_subject_other = r4c3.text_input("වෙනත් විෂය විස්තරය (Sheet 1)")
+        app_subject_other = r4c3.text_input("වෙනත් විෂය විස්තරය (Appointment_Subject_Other)")
 
         r5c1, r5c2, r5c3 = st.columns(3)
         other_sub_1 = r5c1.selectbox("Other_Subject_1", [""] + subjects_list)
@@ -443,7 +430,7 @@ with tab_form:
         other_sub_3 = r5c3.selectbox("Other_Subject_3", [""] + subjects_list)
 
         r6c1, r6c2 = st.columns(2)
-        transfer_req = r6c1.selectbox("Transfer_Request (Sheet 1)", transfer_types_list)
+        transfer_req = r6c1.selectbox("Transfer_Request", transfer_types_list)
         other_details = r6c2.text_input("Other_Details")
 
         submitted = st.form_submit_button("💾 Save කරන්න", use_container_width=True)
@@ -452,19 +439,18 @@ with tab_form:
         if not teacher_name.strip() or not nic.strip() or not school_name.strip():
             st.error("පාසල, ගුරුභවතාගේ නම සහ NIC අනිවාර්යයෙන් ඇතුළත් කරන්න.")
         else:
-            gc = get_client()
-            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            total_srv = calc_service_duration(first_app_date.isoformat())
-            school_srv = calc_service_duration(present_school_date.isoformat())
-            saved_msgs = []
+            try:
+                ss = get_spreadsheet()
+                now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                total_srv = calc_service_duration(first_app_date.isoformat())
+                school_srv = calc_service_duration(present_school_date.isoformat())
 
-            save_to_1 = "දෙකටම" in sync_mode or "1️⃣" in sync_mode
-            save_to_2 = "දෙකටම" in sync_mode or "2️⃣" in sync_mode
+                save_1 = "දෙකටම" in save_mode or "1️⃣" in save_mode
+                save_2 = "දෙකටම" in save_mode or "2️⃣" in save_mode
+                saved_tabs = []
 
-            if save_to_1:
-                try:
-                    ss1 = gc.open(SHEET_PRIMARY_NAME)
-                    ws1 = ss1.worksheet(PRIMARY_TEACHERS_WS)
+                if save_1:
+                    ws1 = ensure_worksheet(ss, PRIMARY_TEACHERS_WS, PRIMARY_HEADERS)
                     hdrs1 = [str(h).strip() for h in ws1.row_values(1)] or PRIMARY_HEADERS
                     map1 = {
                         "Timestamp": now_str,
@@ -491,14 +477,10 @@ with tab_form:
                         "Other_Details": other_details.strip(),
                     }
                     ws1.append_row([map1.get(h, "") for h in hdrs1], value_input_option="USER_ENTERED")
-                    saved_msgs.append(f"✅ `{SHEET_PRIMARY_NAME}`")
-                except Exception as e:
-                    st.error(f"Sheet 1 Save Error: {e}")
+                    saved_tabs.append(PRIMARY_TEACHERS_WS)
 
-            if save_to_2:
-                try:
-                    ss2 = gc.open(SHEET_SECONDARY_NAME)
-                    ws2 = get_secondary_worksheet(ss2)
+                if save_2:
+                    ws2 = ensure_worksheet(ss, SECONDARY_TEACHERS_WS, SECONDARY_HEADERS)
                     hdrs2 = [str(h).strip() for h in ws2.row_values(1)] or SECONDARY_HEADERS
                     next_serial = len(secondary_df) + 1
                     map2 = {
@@ -523,14 +505,13 @@ with tab_form:
                         "Other_Details": other_details.strip(),
                     }
                     ws2.append_row([map2.get(h, "") for h in hdrs2], value_input_option="USER_ENTERED")
-                    saved_msgs.append(f"✅ `{SHEET_SECONDARY_NAME}`")
-                except Exception as e:
-                    st.error(f"Sheet 2 Save Error: {e}")
+                    saved_tabs.append(SECONDARY_TEACHERS_WS)
 
-            if saved_msgs:
                 st.cache_data.clear()
-                st.success("Save වුණා: " + " & ".join(saved_msgs))
+                st.success(f"✅ `{SHEET_NAME}` sheet එකේ ({', '.join(saved_tabs)}) tabs වල Save වුණා!")
                 st.rerun()
+            except Exception as e:
+                st.error(f"Save කිරීමේ දෝෂයක්: {e}")
 
 # =========================================================
 # TAB 2: Reports, Filter & A3/A4 Landscape Print
@@ -538,18 +519,15 @@ with tab_form:
 with tab_report:
     st.subheader("📊 ගුරු නාමලේඛනය, සෙවීම සහ Print (A3 & A4 Landscape)")
 
-    report_source = st.radio(
-        "වාර්තාව ගන්නේ කුමන Sheet එකෙන්ද?",
-        [
-            "1️⃣ Wellawaya_Teacher_Info",
-            "2️⃣ guru thorathuru systam 12-20 - Normalized",
-        ],
+    report_tab = st.radio(
+        "වාර්තාව ගන්නේ කුමන Tab එකෙන්ද?",
+        [f"1️⃣ {PRIMARY_TEACHERS_WS}", f"2️⃣ {SECONDARY_TEACHERS_WS}"],
         horizontal=True,
     )
-    active_df = primary_df if "1️⃣" in report_source else secondary_df
+    active_df = primary_df if "1️⃣" in report_tab else secondary_df
 
     if active_df.empty:
-        st.warning("තෝරාගත් Sheet එකේ වාර්තා හමු නොවීය.")
+        st.warning("තෝරාගත් Tab එකේ වාර්තා හමු නොවීය.")
     else:
         cols_avail = [c for c in active_df.columns if c != "_row_num"]
         filtered_df = active_df.copy()
@@ -615,21 +593,19 @@ with tab_report:
             )
 
 # =========================================================
-# TAB 3: Edit / Delete (Sheet 1 or Sheet 2)
+# TAB 3: Edit / Delete
 # =========================================================
 with tab_edit:
     st.subheader("✏️ Edit / Delete")
-    edit_target = st.radio(
-        "Sheet එක තෝරන්න:",
-        [
-            "1️⃣ Wellawaya_Teacher_Info",
-            "2️⃣ guru thorathuru systam 12-20 - Normalized",
-        ],
+    edit_tab_choice = st.radio(
+        "Tab එක තෝරන්න:",
+        [f"1️⃣ {PRIMARY_TEACHERS_WS}", f"2️⃣ {SECONDARY_TEACHERS_WS}"],
         horizontal=True,
-        key="edit_sheet_radio",
+        key="edit_tab_radio",
     )
-    target_df = primary_df if "1️⃣" in edit_target else secondary_df
-    target_sheet_name = SHEET_PRIMARY_NAME if "1️⃣" in edit_target else SHEET_SECONDARY_NAME
+    is_primary = "1️⃣" in edit_tab_choice
+    target_df = primary_df if is_primary else secondary_df
+    target_ws_name = PRIMARY_TEACHERS_WS if is_primary else SECONDARY_TEACHERS_WS
 
     if target_df.empty or "_row_num" not in target_df.columns:
         st.info("වාර්තා නොමැත.")
@@ -654,37 +630,35 @@ with tab_edit:
             row_num = opt_map[sel_lbl]
             cur = target_df[target_df["_row_num"] == row_num].iloc[0]
 
-            with st.form("edit_dual_form"):
+            with st.form("edit_single_sheet_form"):
                 upd = {}
                 grid = st.columns(2)
                 for i, c in enumerate(cols_t):
-                    upd[c] = grid[i % 2].text_input(c, value=str(cur.get(c, "")), key=f"u_{target_sheet_name}_{row_num}_{c}")
+                    upd[c] = grid[i % 2].text_input(c, value=str(cur.get(c, "")), key=f"u_{target_ws_name}_{row_num}_{c}")
                 b1, b2 = st.columns(2)
                 do_upd = b1.form_submit_button("✏️ Update", use_container_width=True)
                 do_del = b2.form_submit_button("🗑️ Delete", use_container_width=True)
 
             if do_upd:
                 try:
-                    gc = get_client()
-                    ss = gc.open(target_sheet_name)
-                    ws = ss.worksheet(PRIMARY_TEACHERS_WS) if "1️⃣" in edit_target else get_secondary_worksheet(ss)
+                    ss = get_spreadsheet()
+                    ws = ss.worksheet(target_ws_name)
                     vals = [str(upd.get(c, "")).strip() for c in cols_t]
                     end_col = gspread.utils.rowcol_to_a1(1, len(cols_t)).replace("1", "")
                     ws.update(f"A{row_num}:{end_col}{row_num}", [vals], value_input_option="USER_ENTERED")
                     st.cache_data.clear()
-                    st.success(f"Row {row_num} Update වුණා!")
+                    st.success(f"`{target_ws_name}` Row {row_num} Update වුණා!")
                     st.rerun()
                 except Exception as e:
                     st.error(f"Update Error: {e}")
 
             if do_del:
                 try:
-                    gc = get_client()
-                    ss = gc.open(target_sheet_name)
-                    ws = ss.worksheet(PRIMARY_TEACHERS_WS) if "1️⃣" in edit_target else get_secondary_worksheet(ss)
+                    ss = get_spreadsheet()
+                    ws = ss.worksheet(target_ws_name)
                     ws.delete_rows(row_num)
                     st.cache_data.clear()
-                    st.success(f"Row {row_num} Delete වුණා!")
+                    st.success(f"`{target_ws_name}` Row {row_num} Delete වුණා!")
                     st.rerun()
                 except Exception as e:
                     st.error(f"Delete Error: {e}")
