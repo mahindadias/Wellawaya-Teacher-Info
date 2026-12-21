@@ -319,6 +319,7 @@ _EXACT_OR_ALIAS_MAP = {
     "අභ්‍යන්තර නිර්මාණකරණය": "අභ්‍යන්තර නිර්මාණකරණය ගුරු",
     "වැ.බ විදුහල්පති": "වැඩබලන විදුහල්පති",
     "නි.විදුහල්පති": "*නියෝජ්‍ය විදුහල්පති",
+    "නියෝජ්‍ය විදුහල්පති": "*නියෝජ්‍ය විදුහල්පති",
     "විදුහල්පති": "*විදුහල්පති",
 }
 
@@ -342,14 +343,36 @@ DEFAULT_LISTS = {
 }
 
 
+def normalize_subject_text(val: str) -> str:
+    txt = re.sub(r"\s+", " ", str(val or "").strip())
+    txt = re.sub(r"\s*,\s*", ",", txt)
+    return txt.lower()
+
+
+def canonical_subject_label(sub_name: str) -> str:
+    raw = re.sub(r"\s+", " ", str(sub_name or "").strip())
+    if not raw or raw == "සඳහන් කර නැත":
+        return "සඳහන් කර නැත"
+    if raw in _EXACT_OR_ALIAS_MAP:
+        return _EXACT_OR_ALIAS_MAP[raw]
+    norm = normalize_subject_text(raw)
+    for k, v in _EXACT_OR_ALIAS_MAP.items():
+        if normalize_subject_text(k) == norm:
+            return v
+    stripped = re.sub(r"\s*(ගුරුවරුන්|ගුරුවරු|ගුරු)$", "", raw).strip()
+    if stripped in _EXACT_OR_ALIAS_MAP:
+        return _EXACT_OR_ALIAS_MAP[stripped]
+    return raw
+
+
 def subject_rank(sub_name: str) -> tuple[int, str]:
     raw = re.sub(r"\s+", " ", str(sub_name or "").strip())
     if not raw or raw == "සඳහන් කර නැත":
         return (EMPTY_SUBJECT_RANK, raw)
 
-    mapped = _EXACT_OR_ALIAS_MAP.get(raw)
-    if mapped and mapped in SUBJECT_ORDER_LIST:
-        return (SUBJECT_ORDER_LIST.index(mapped), raw)
+    canon = canonical_subject_label(raw)
+    if canon in SUBJECT_ORDER_LIST:
+        return (SUBJECT_ORDER_LIST.index(canon), raw)
 
     if raw in SUBJECT_ORDER_LIST:
         return (SUBJECT_ORDER_LIST.index(raw), raw)
@@ -1082,9 +1105,9 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
 
         s4, s5, s6 = st.columns([2, 1.5, 1.5])
         with s4:
-            subj_unique = sort_subjects_by_custom_order(
-                [x for x in clean_df["Appointment_Subject"].unique() if str(x).strip()]
-            )
+            raw_subs = [str(x).strip() for x in clean_df["Appointment_Subject"].unique() if str(x).strip()]
+            canon_subs = [canonical_subject_label(x) for x in raw_subs]
+            subj_unique = sort_subjects_by_custom_order(list(dict.fromkeys(raw_subs + canon_subs)))
             q_subj = st.selectbox("📚 පත්වීම් විෂය", ["සියල්ල"] + subj_unique)
         with s5:
             gender_unique = ["සියල්ල"] + sorted([x for x in clean_df["Gender"].unique() if str(x).strip()])
@@ -1098,7 +1121,17 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
         if q_school != "සියල්ල":
             res_df = res_df[res_df["School"].apply(normalize_school_label) == q_school]
         if q_subj != "සියල්ල":
-            res_df = res_df[res_df["Appointment_Subject"].astype(str).str.strip() == q_subj]
+            q_sub_norm = normalize_subject_text(q_subj)
+            q_sub_canon = canonical_subject_label(q_subj)
+            res_df = res_df[
+                res_df["Appointment_Subject"].apply(
+                    lambda x: (
+                        normalize_subject_text(x) == q_sub_norm
+                        or canonical_subject_label(x) == q_sub_canon
+                        or q_sub_norm in normalize_subject_text(x)
+                    )
+                )
+            ]
         if q_gender != "සියල්ල":
             res_df = res_df[res_df["Gender"].astype(str).str.strip() == q_gender]
         if q_nic:
@@ -1115,9 +1148,6 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
         st.dataframe(res_df[display_cols].rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True, height=400)
         st.markdown(f'<div class="total-banner">📊 මුළු ගුරුවරු ගණන (Total Teachers): {len(res_df)}</div>', unsafe_allow_html=True)
 
-        # -----------------------------------------------------
-        # Inline Edit / Delete for Search Results
-        # -----------------------------------------------------
         if not res_df.empty:
             st.divider()
             st.markdown("### ✏️ සෙවූ ප්‍රතිඵලය Edit / Delete කිරීම")
