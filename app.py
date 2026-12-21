@@ -123,7 +123,7 @@ COL_LABELS_SI = {
 }
 
 # =========================================================
-# Image එකේ ඇති නිශ්චිත පත්වීම් විෂය අනුපිළිවෙළ (Exact Order)
+# Image එකේ ඇති නිශ්චිත පත්වීම් විෂය අනුපිළිවෙළ (Exact Order - DO NOT CHANGE)
 # =========================================================
 SUBJECT_ORDER_LIST = [
     "ප්‍රාථමික ගුරු",
@@ -295,6 +295,10 @@ DEFAULT_LISTS = {
     ],
 }
 
+PRINCIPAL_RANK = len(SUBJECT_ORDER_LIST) - 1  # *විදුහල්පති
+OTHER_UNLISTED_RANK = PRINCIPAL_RANK + 1     # ලැයිස්තුවේ නැති විෂයයන් (*විදුහල්පති යටින්)
+EMPTY_RANK = PRINCIPAL_RANK + 2              # හිස් / සඳහන් කර නැති
+
 
 def _clean_sub_key(s: str) -> str:
     txt = re.sub(r"\s+", " ", str(s or "").strip())
@@ -330,14 +334,15 @@ _SUBJECT_ALIASES = {
 def subject_rank(sub_name: str) -> tuple[int, str]:
     raw = re.sub(r"\s+", " ", str(sub_name or "").strip())
     if not raw or raw == "සඳහන් කර නැත":
-        return (99999, raw)
+        return (EMPTY_RANK, raw)
     mapped = _SUBJECT_ALIASES.get(raw, raw)
     if mapped in _SUBJECT_RANK_MAP:
         return (_SUBJECT_RANK_MAP[mapped], raw)
     short = _clean_sub_key(mapped)
     if short in _SUBJECT_RANK_MAP:
         return (_SUBJECT_RANK_MAP[short], raw)
-    return (50000, raw)
+    # ලැයිස්තුවේ නැති විෂයයන් *විදුහල්පති ට යටින්
+    return (OTHER_UNLISTED_RANK, raw)
 
 
 def sort_subjects_by_custom_order(subjects: list[str]) -> list[str]:
