@@ -372,6 +372,16 @@ def normalize_nic(nic_val: str) -> str:
     return re.sub(r"[\s\-]+", "", str(nic_val or "")).upper()
 
 
+def parse_date_safe(val: str):
+    txt = str(val or "").strip()
+    if not txt:
+        return None
+    try:
+        return pd.to_datetime(txt).date()
+    except Exception:
+        return None
+
+
 def deduplicate_teachers_df(df_t: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     if df_t.empty or "NIC" not in df_t.columns:
         return df_t.copy(), 0
@@ -562,6 +572,32 @@ def append_teacher_row(row_dict: dict):
     st.session_state["df_teachers"] = pd.concat(
         [cur_df, pd.DataFrame([ordered], columns=TEACHER_COLS)], ignore_index=True
     )
+
+
+def update_teacher_by_nic(original_nic_norm: str, updated_row: dict) -> bool:
+    cur_df = st.session_state.get("df_teachers", pd.DataFrame(columns=TEACHER_COLS)).copy()
+    if cur_df.empty:
+        return False
+    mask = cur_df["NIC"].apply(normalize_nic) == original_nic_norm
+    if not mask.any():
+        return False
+    for col in TEACHER_COLS:
+        if col == "Timestamp":
+            continue
+        cur_df.loc[mask, col] = str(updated_row.get(col, "")).strip()
+    save_teachers(cur_df)
+    return True
+
+
+def delete_teacher_by_nic(nic_norm: str) -> bool:
+    cur_df = st.session_state.get("df_teachers", pd.DataFrame(columns=TEACHER_COLS)).copy()
+    if cur_df.empty:
+        return False
+    mask = cur_df["NIC"].apply(normalize_nic) != nic_norm
+    if mask.all():
+        return False
+    save_teachers(cur_df[mask].reset_index(drop=True))
+    return True
 
 
 def save_schools(df_s: pd.DataFrame):
@@ -1030,7 +1066,7 @@ if nav == "📝 ඇතුළත් කිරීම":
             st.rerun()
 
 elif nav == "🔍 සෙවීම (Search, Print & Download)":
-    st.subheader("🔍 ගුරු තොරතුරු සෙවීම (Search, Print & Download)")
+    st.subheader("🔍 ගුරු තොරතුරු සෙවීම (Search, Edit, Print & Download)")
     if df_teachers.empty:
         st.info("දත්ත නැත.")
     else:
@@ -1076,8 +1112,167 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
         res_df = sort_df_by_school_and_subject(res_df)
         display_cols = [c for c in TEACHER_COLS if c != "Timestamp"]
 
-        st.dataframe(res_df[display_cols].rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True, height=420)
+        st.dataframe(res_df[display_cols].rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True, height=400)
         st.markdown(f'<div class="total-banner">📊 මුළු ගුරුවරු ගණන (Total Teachers): {len(res_df)}</div>', unsafe_allow_html=True)
+
+        # -----------------------------------------------------
+        # Inline Edit / Delete for Search Results
+        # -----------------------------------------------------
+        if not res_df.empty:
+            st.divider()
+            st.markdown("### ✏️ සෙවූ ප්‍රතිඵලය Edit / Delete කිරීම")
+            edit_options = []
+            edit_map = {}
+            for idx, (_, r) in enumerate(res_df.iterrows()):
+                t_name = str(r.get("Teacher_Name", "")).strip() or "නම නැත"
+                t_nic = str(r.get("NIC", "")).strip()
+                t_sch = normalize_school_label(r.get("School", ""))
+                lbl = f"{idx + 1}. {t_name} | NIC: {t_nic or '-'} | {t_sch}"
+                edit_options.append(lbl)
+                edit_map[lbl] = r.to_dict()
+
+            selected_lbl = st.selectbox("Edit කිරීමට ගුරුවරයා තෝරන්න:", edit_options, key="search_edit_sel")
+            cur_rec = edit_map[selected_lbl]
+            orig_nic_norm = normalize_nic(cur_rec.get("NIC", ""))
+
+            with st.form(f"edit_teacher_form_{orig_nic_norm or selected_lbl}"):
+                divs = lists_dict["Divisions"]
+                cur_div = str(cur_rec.get("Division", "")).strip()
+                div_idx = divs.index(cur_div) if cur_div in divs else 0
+
+                e1, e2, e3 = st.columns([2, 3, 2])
+                with e1:
+                    e_div = st.selectbox("කොට්ඨාසය *", divs, index=div_idx)
+                sch_pool = sorted(
+                    list(
+                        dict.fromkeys(
+                            df_schools[df_schools["Division"] == e_div]["School"].tolist()
+                            + ([str(cur_rec.get("School", "")).strip()] if str(cur_rec.get("School", "")).strip() else [])
+                        )
+                    )
+                )
+                cur_sch = str(cur_rec.get("School", "")).strip()
+                sch_idx = sch_pool.index(cur_sch) if cur_sch in sch_pool else 0
+                with e2:
+                    e_sch = st.selectbox("පාසලේ නම *", sch_pool if sch_pool else [cur_sch or ""], index=sch_idx if sch_pool else 0)
+                with e3:
+                    e_census = st.text_input("සංගණන අංකය", value=str(cur_rec.get("Census_No", "")).strip())
+
+                e4, e5, e6 = st.columns([3, 1.5, 2])
+                with e4:
+                    e_name = st.text_input("ගුරුභවතාගේ සම්පූර්ණ නම *", value=str(cur_rec.get("Teacher_Name", "")).strip())
+                with e5:
+                    g_opts = ["ස්ත්‍රී", "පුරුෂ"]
+                    cur_g = str(cur_rec.get("Gender", "")).strip()
+                    e_gender = st.selectbox("ස්ත්‍රී / පුරුෂ", g_opts, index=g_opts.index(cur_g) if cur_g in g_opts else 0)
+                with e6:
+                    e_nic = st.text_input("ජා.හැ. අංකය (NIC) *", value=str(cur_rec.get("NIC", "")).strip())
+
+                e7, e8, e9 = st.columns([2, 2, 3])
+                with e7:
+                    e_dob = st.date_input("උපන් දිනය", value=parse_date_safe(cur_rec.get("DOB", "")), min_value=date(1955, 1, 1), max_value=date.today())
+                with e8:
+                    e_phone = st.text_input("දුරකථන අංකය", value=str(cur_rec.get("Phone", "")).strip())
+                with e9:
+                    e_addr = st.text_input("පෞද්ගලික ලිපිනය", value=str(cur_rec.get("Address", "")).strip())
+
+                e10, e11 = st.columns([3, 2])
+                with e10:
+                    q_opts = list(dict.fromkeys(lists_dict["Qualifications"] + ([str(cur_rec.get("Qualification", "")).strip()] if str(cur_rec.get("Qualification", "")).strip() else [])))
+                    cur_q = str(cur_rec.get("Qualification", "")).strip()
+                    e_qual = st.selectbox("සුදුසුකම", q_opts, index=q_opts.index(cur_q) if cur_q in q_opts else 0)
+                with e11:
+                    t_opts = list(dict.fromkeys(lists_dict["Transfer_Types"] + ([str(cur_rec.get("Transfer_Request", "")).strip()] if str(cur_rec.get("Transfer_Request", "")).strip() else [])))
+                    cur_t = str(cur_rec.get("Transfer_Request", "")).strip()
+                    e_tr = st.selectbox("මාරුවීම් ඉල්ලුම්", t_opts, index=t_opts.index(cur_t) if cur_t in t_opts else 0)
+
+                e12, e13 = st.columns(2)
+                with e12:
+                    e_fd = st.date_input("මුල් පත්වීම් දිනය", value=parse_date_safe(cur_rec.get("First_Appointment_Date", "")), min_value=date(1975, 1, 1), max_value=date.today())
+                with e13:
+                    e_sd = st.date_input("පාසලට පැමිණි දිනය", value=parse_date_safe(cur_rec.get("Present_School_Date", "")), min_value=date(1975, 1, 1), max_value=date.today())
+
+                master_subjects = sort_subjects_by_custom_order(lists_dict["Subjects"])
+                cur_asub = str(cur_rec.get("Appointment_Subject", "")).strip()
+                asub_opts = list(dict.fromkeys(([cur_asub] if cur_asub else []) + master_subjects))
+                opt_subjects = ["නැත"] + master_subjects
+
+                es1, es2 = st.columns([2, 2])
+                with es1:
+                    e_asub = st.selectbox("පත්වීම් විෂය *", asub_opts, index=asub_opts.index(cur_asub) if cur_asub in asub_opts else 0)
+                with es2:
+                    e_asub_o = st.text_input("වෙනත් ගුරුවරුන් හේතුව", value=str(cur_rec.get("Appointment_Subject_Other", "")).strip())
+
+                eo1, eo2, eo3 = st.columns(3)
+                cur_o1 = str(cur_rec.get("Other_Subject_1", "")).strip() or "නැත"
+                cur_o2 = str(cur_rec.get("Other_Subject_2", "")).strip() or "නැත"
+                cur_o3 = str(cur_rec.get("Other_Subject_3", "")).strip() or "නැත"
+                o1_opts = list(dict.fromkeys(([cur_o1] if cur_o1 not in opt_subjects else []) + opt_subjects))
+                o2_opts = list(dict.fromkeys(([cur_o2] if cur_o2 not in opt_subjects else []) + opt_subjects))
+                o3_opts = list(dict.fromkeys(([cur_o3] if cur_o3 not in opt_subjects else []) + opt_subjects))
+                with eo1:
+                    e_os1 = st.selectbox("වෙනත් විෂය 1", o1_opts, index=o1_opts.index(cur_o1))
+                with eo2:
+                    e_os2 = st.selectbox("වෙනත් විෂය 2", o2_opts, index=o2_opts.index(cur_o2))
+                with eo3:
+                    e_os3 = st.selectbox("වෙනත් විෂය 3", o3_opts, index=o3_opts.index(cur_o3))
+
+                e_od = st.text_area("වෙනත් විස්තර", value=str(cur_rec.get("Other_Details", "")).strip(), height=70)
+
+                fb1, fb2 = st.columns([2, 1])
+                with fb1:
+                    save_edit_btn = st.form_submit_button("💾 Update Teacher Record", type="primary", use_container_width=True)
+                with fb2:
+                    del_btn = st.form_submit_button("🗑️ Delete Teacher", use_container_width=True)
+
+                if save_edit_btn:
+                    new_nic_clean = e_nic.strip()
+                    new_nic_norm = normalize_nic(new_nic_clean)
+                    if not e_name.strip() or not new_nic_clean:
+                        st.error("⚠️ නම සහ NIC අනිවාර්යයි.")
+                    else:
+                        dup_check = df_teachers[
+                            (df_teachers["NIC"].apply(normalize_nic) == new_nic_norm)
+                            & (df_teachers["NIC"].apply(normalize_nic) != orig_nic_norm)
+                        ]
+                        if not dup_check.empty:
+                            st.error(f"🚫 NIC `{new_nic_clean}` වෙනත් ගුරුවරයෙකුට දැනටමත් ඇත.")
+                        else:
+                            updated_row = {
+                                "Division": e_div,
+                                "School": e_sch.strip(),
+                                "Census_No": e_census.strip(),
+                                "Teacher_Name": e_name.strip(),
+                                "Gender": e_gender,
+                                "NIC": new_nic_clean,
+                                "DOB": e_dob.strftime("%Y-%m-%d") if e_dob else "",
+                                "Phone": e_phone.strip(),
+                                "Address": e_addr.strip(),
+                                "Qualification": e_qual,
+                                "First_Appointment_Date": e_fd.strftime("%Y-%m-%d") if e_fd else "",
+                                "Total_Service_Duration": calc_duration(e_fd),
+                                "Present_School_Date": e_sd.strftime("%Y-%m-%d") if e_sd else "",
+                                "School_Service_Duration": calc_duration(e_sd),
+                                "Appointment_Subject": e_asub,
+                                "Appointment_Subject_Other": e_asub_o.strip(),
+                                "Other_Subject_1": "" if e_os1 == "නැත" else e_os1,
+                                "Other_Subject_2": "" if e_os2 == "නැත" else e_os2,
+                                "Other_Subject_3": "" if e_os3 == "නැත" else e_os3,
+                                "Transfer_Request": e_tr,
+                                "Other_Details": e_od.strip(),
+                            }
+                            if update_teacher_by_nic(orig_nic_norm, updated_row):
+                                st.success("✅ ගුරු තොරතුරු යාවත්කාලීන (Update) විය!")
+                                st.rerun()
+                            else:
+                                st.error("⚠️ Record එක update කිරීමට නොහැකි විය (NIC match නැත).")
+
+                if del_btn:
+                    if orig_nic_norm and delete_teacher_by_nic(orig_nic_norm):
+                        st.success("🗑️ Record එක delete විය!")
+                        st.rerun()
+                    else:
+                        st.error("⚠️ Delete කිරීමට NIC සොයාගත නොහැකි විය.")
 
         dl1, dl2, dl3 = st.columns(3)
         with dl1:
