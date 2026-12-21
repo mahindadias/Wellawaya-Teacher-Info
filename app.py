@@ -1,7 +1,7 @@
 import html
 import io
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from dateutil.relativedelta import relativedelta
 import gspread
 from google.oauth2.service_account import Credentials
@@ -417,8 +417,48 @@ def parse_date_safe(val: str):
         return None
 
 
-def calc_retirement_date(dob_val) -> str:
+def parse_dob_from_nic(nic_val: str) -> date | None:
+    """Extract DOB from Sri Lankan 9-digit (YYDDD...V/X) or 12-digit (YYYYDDD...) NIC."""
+    s = normalize_nic(nic_val)
+    if not s:
+        return None
+
+    m12 = re.match(r"^(\d{4})(\d{3})\d{5}$", s)
+    m9 = re.match(r"^(\d{2})(\d{3})\d{3}[VX]$", s)
+
+    if m12:
+        year = int(m12.group(1))
+        days = int(m12.group(2))
+        is_leap = (year % 4 == 0 and year % 100 != 0) or (year % 400 == 0)
+    elif m9:
+        yy = int(m9.group(1))
+        year = 1900 + yy
+        days = int(m9.group(2))
+        is_leap = (year % 4 == 0 and year % 100 != 0) or (year % 400 == 0)
+    else:
+        return None
+
+    if days > 500:
+        days -= 500
+
+    max_days = 366 if is_leap else 365
+    if days < 1 or days > max_days:
+        return None
+
+    # Sri Lanka NIC day-of-year treats Feb as 29 days in non-leap years for days > 59
+    if not is_leap and days > 59:
+        days -= 1
+
+    try:
+        return date(year, 1, 1) + timedelta(days=days - 1)
+    except Exception:
+        return None
+
+
+def calc_retirement_date(dob_val=None, nic_val: str = "") -> str:
     d = dob_val if isinstance(dob_val, date) else parse_date_safe(dob_val)
+    if not d and nic_val:
+        d = parse_dob_from_nic(nic_val)
     if not d:
         return ""
     ret_d = d + relativedelta(years=60)
@@ -452,16 +492,25 @@ def calc_service_years_float(d) -> float | None:
 
 
 def enrich_teachers_df(df_t: pd.DataFrame) -> pd.DataFrame:
-    """Auto-calculate Retirement_Date, Total_Service_Duration, and School_Service_Duration."""
+    """Auto-calculate DOB (if missing from NIC), Retirement_Date, Total_Service_Duration, and School_Service_Duration."""
     if df_t is None or df_t.empty:
         return pd.DataFrame(columns=TEACHER_COLS)
     work = df_t.copy()
     work = work.reindex(columns=TEACHER_COLS, fill_value="").fillna("").astype(str)
 
     for idx, r in work.iterrows():
+        nic_s = str(r.get("NIC", "")).strip()
         dob_d = parse_date_safe(r.get("DOB", ""))
-        if dob_d:
-            work.at[idx, "Retirement_Date"] = calc_retirement_date(dob_d)
+        if not dob_d and nic_s:
+            nic_dob = parse_dob_from_nic(nic_s)
+            if nic_dob:
+                dob_d = nic_dob
+                work.at[idx, "DOB"] = nic_dob.strftime("%Y-%m-%d")
+
+        ret_s = calc_retirement_date(dob_d, nic_s)
+        if ret_s:
+            work.at[idx, "Retirement_Date"] = ret_s
+
         fd_d = parse_date_safe(r.get("First_Appointment_Date", ""))
         if fd_d:
             work.at[idx, "Total_Service_Duration"] = calc_duration(fd_d)
@@ -1040,11 +1089,12 @@ if nav == "📝 ඇතුළත් කිරීම":
     with p3:
         nic = st.text_input("ජාතික හැඳුනුම්පත් අංකය (NIC) *", key=f"nic_{rid}")
 
+    nic_dob = parse_dob_from_nic(nic)
     p4, p5, p6, p7 = st.columns([2, 2, 2, 3])
     with p4:
-        dob = st.date_input("උපන් දිනය", value=None, min_value=date(1955, 1, 1), max_value=date.today(), key=f"dob_{rid}")
+        dob = st.date_input("උපන් දිනය", value=nic_dob, min_value=date(1955, 1, 1), max_value=date.today(), key=f"dob_{rid}")
     with p5:
-        ret_date_str = calc_retirement_date(dob)
+        ret_date_str = calc_retirement_date(dob, nic)
         st.markdown(f'<div class="retirement-box">විශ්‍රාම යන දිනය (60): {ret_date_str or "---"}</div>', unsafe_allow_html=True)
     with p6:
         phone = st.text_input("දුරකථන අංකය", key=f"phone_{rid}")
@@ -1107,6 +1157,7 @@ if nav == "📝 ඇතුළත් කිරීම":
                         f"**{existing.get('Teacher_Name', '')}** ({existing.get('School', '')}). Save කළේ නැහැ."
                     )
                 else:
+                    eff_dob = dob or nic_dob
                     row_dict = {
                         "Timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                         "Division": division,
@@ -1115,8 +1166,8 @@ if nav == "📝 ඇතුළත් කිරීම":
                         "Teacher_Name": name.strip(),
                         "Gender": gender,
                         "NIC": nic_clean,
-                        "DOB": dob.strftime("%Y-%m-%d") if dob else "",
-                        "Retirement_Date": calc_retirement_date(dob),
+                        "DOB": eff_dob.strftime("%Y-%m-%d") if eff_dob else "",
+                        "Retirement_Date": calc_retirement_date(eff_dob, nic_clean),
                         "Phone": phone.strip(),
                         "Address": address.strip(),
                         "Qualification": qual,
@@ -1294,9 +1345,9 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
 
                 e7, e8, e9, e10 = st.columns([2, 2, 2, 3])
                 with e7:
-                    e_dob = st.date_input("උපන් දිනය", value=parse_date_safe(cur_rec.get("DOB", "")), min_value=date(1955, 1, 1), max_value=date.today())
+                    e_dob = st.date_input("උපන් දිනය", value=parse_date_safe(cur_rec.get("DOB", "")) or parse_dob_from_nic(cur_rec.get("NIC", "")), min_value=date(1955, 1, 1), max_value=date.today())
                 with e8:
-                    st.text_input("විශ්‍රාම යන දිනය (Auto 60 yrs)", value=calc_retirement_date(e_dob), disabled=True)
+                    st.text_input("විශ්‍රාම යන දිනය (Auto 60 yrs)", value=calc_retirement_date(e_dob, e_nic), disabled=True)
                 with e9:
                     e_phone = st.text_input("දුරකථන අංකය", value=str(cur_rec.get("Phone", "")).strip())
                 with e10:
@@ -1366,6 +1417,7 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
                         if not dup_check.empty:
                             st.error(f"🚫 NIC `{new_nic_clean}` වෙනත් ගුරුවරයෙකුට දැනටමත් ඇත.")
                         else:
+                            eff_dob = e_dob or parse_dob_from_nic(new_nic_clean)
                             updated_row = {
                                 "Division": e_div,
                                 "School": e_sch.strip(),
@@ -1373,8 +1425,8 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
                                 "Teacher_Name": e_name.strip(),
                                 "Gender": e_gender,
                                 "NIC": new_nic_clean,
-                                "DOB": e_dob.strftime("%Y-%m-%d") if e_dob else "",
-                                "Retirement_Date": calc_retirement_date(e_dob),
+                                "DOB": eff_dob.strftime("%Y-%m-%d") if eff_dob else "",
+                                "Retirement_Date": calc_retirement_date(eff_dob, new_nic_clean),
                                 "Phone": e_phone.strip(),
                                 "Address": e_addr.strip(),
                                 "Qualification": e_qual,
@@ -1643,8 +1695,10 @@ elif nav == "📤 Excel Upload":
                     m = df_schools[df_schools["School"].str.strip() == rec["School"]]
                     if not m.empty:
                         rec["Census_No"] = str(m.iloc[0]["Census_No"]).strip()
-                if rec.get("DOB"):
-                    rec["Retirement_Date"] = calc_retirement_date(rec["DOB"])
+                eff_dob = parse_date_safe(rec.get("DOB", "")) or parse_dob_from_nic(rec.get("NIC", ""))
+                if eff_dob:
+                    rec["DOB"] = eff_dob.strftime("%Y-%m-%d")
+                rec["Retirement_Date"] = calc_retirement_date(eff_dob, rec.get("NIC", ""))
                 for d_col, dur_col in [
                     ("First_Appointment_Date", "Total_Service_Duration"),
                     ("Present_School_Date", "School_Service_Duration"),
