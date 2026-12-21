@@ -1100,40 +1100,47 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
         with s2:
             q_name = st.text_input("👤 ගුරුභවතාගේ නම", placeholder="නමේ කොටසක් ලියන්න...").strip()
         with s3:
-            school_opts = ["සියල්ල"] + sorted({normalize_school_label(x) for x in clean_df["School"].unique()})
-            q_school = st.selectbox("🏫 පාසල", school_opts)
+            school_opts = sorted({normalize_school_label(x) for x in clean_df["School"].unique()})
+            q_schools = st.multiselect("🏫 පාසල් (කිහිපයක් තෝරන්න පුළුවන්)", school_opts, placeholder="සියල්ල...")
 
-        s4, s5, s6 = st.columns([2, 1.5, 1.5])
+        s4, s5, s6 = st.columns([2.5, 1.25, 1.25])
         with s4:
             raw_subs = [str(x).strip() for x in clean_df["Appointment_Subject"].unique() if str(x).strip()]
             canon_subs = [canonical_subject_label(x) for x in raw_subs]
             subj_unique = sort_subjects_by_custom_order(list(dict.fromkeys(raw_subs + canon_subs)))
-            q_subj = st.selectbox("📚 පත්වීම් විෂය", ["සියල්ල"] + subj_unique)
+            q_subjs = st.multiselect(
+                "📚 පත්වීම් විෂයන් (කිහිපයක් තෝරන්න පුළුවන්)",
+                subj_unique,
+                placeholder="සියල්ල...",
+            )
         with s5:
-            gender_unique = ["සියල්ල"] + sorted([x for x in clean_df["Gender"].unique() if str(x).strip()])
-            q_gender = st.selectbox("⚧ Gender (ස්ත්‍රී/පුරුෂ)", gender_unique)
+            gender_unique = sorted([x for x in clean_df["Gender"].unique() if str(x).strip()])
+            q_genders = st.multiselect("⚧ Gender", gender_unique, placeholder="සියල්ල...")
         with s6:
-            q_div = st.selectbox("📍 කොට්ඨාසය", ["සියල්ල"] + lists_dict["Divisions"])
+            q_divs = st.multiselect("📍 කොට්ඨාස", lists_dict["Divisions"], placeholder="සියල්ල...")
 
         res_df = clean_df.copy()
-        if q_div != "සියල්ල":
-            res_df = res_df[res_df["Division"].astype(str).str.strip() == q_div]
-        if q_school != "සියල්ල":
-            res_df = res_df[res_df["School"].apply(normalize_school_label) == q_school]
-        if q_subj != "සියල්ල":
-            q_sub_norm = normalize_subject_text(q_subj)
-            q_sub_canon = canonical_subject_label(q_subj)
-            res_df = res_df[
-                res_df["Appointment_Subject"].apply(
-                    lambda x: (
-                        normalize_subject_text(x) == q_sub_norm
-                        or canonical_subject_label(x) == q_sub_canon
-                        or q_sub_norm in normalize_subject_text(x)
-                    )
-                )
-            ]
-        if q_gender != "සියල්ල":
-            res_df = res_df[res_df["Gender"].astype(str).str.strip() == q_gender]
+        if q_divs:
+            div_set = {str(x).strip() for x in q_divs}
+            res_df = res_df[res_df["Division"].astype(str).str.strip().isin(div_set)]
+        if q_schools:
+            sch_set = set(q_schools)
+            res_df = res_df[res_df["School"].apply(normalize_school_label).isin(sch_set)]
+        if q_subjs:
+            q_norms = {normalize_subject_text(x) for x in q_subjs}
+            q_canons = {canonical_subject_label(x) for x in q_subjs}
+
+            def _match_any_subject(val: str) -> bool:
+                v_norm = normalize_subject_text(val)
+                v_canon = canonical_subject_label(val)
+                if v_norm in q_norms or v_canon in q_canons:
+                    return True
+                return any(qn in v_norm for qn in q_norms)
+
+            res_df = res_df[res_df["Appointment_Subject"].apply(_match_any_subject)]
+        if q_genders:
+            g_set = {str(x).strip() for x in q_genders}
+            res_df = res_df[res_df["Gender"].astype(str).str.strip().isin(g_set)]
         if q_nic:
             res_df = res_df[
                 res_df["NIC"].str.contains(q_nic, case=False, na=False, regex=False)
@@ -1332,7 +1339,10 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
                 format_func=lambda x: f"{COL_LABELS_SI.get(x, x)}",
             )
             if print_cols:
-                s_note = f"කොට්ඨාසය: {q_div} | පාසල: {q_school} | විෂය: {q_subj}"
+                div_lbl = ", ".join(q_divs) if q_divs else "සියල්ල"
+                sch_lbl = ", ".join(q_schools) if q_schools else "සියල්ල"
+                sub_lbl = ", ".join(q_subjs) if q_subjs else "සියල්ල"
+                s_note = f"කොට්ඨාස: {div_lbl} | පාසල්: {sch_lbl} | විෂයන්: {sub_lbl}"
                 components.html(build_search_print_html(res_df, print_cols, search_note=s_note), height=480, scrolling=True)
 
 elif nav == "📋 නාමලේඛනය & Print":
