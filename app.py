@@ -318,7 +318,9 @@ def append_teacher_row(row_dict: dict):
     ordered = [str(row_dict.get(c, "")).strip() for c in TEACHER_COLS]
     ws_t.append_row(ordered, value_input_option="USER_ENTERED")
     cur_df = st.session_state.get("df_teachers", pd.DataFrame(columns=TEACHER_COLS))
-    st.session_state["df_teachers"] = pd.concat([cur_df, pd.DataFrame([ordered], columns=TEACHER_COLS)], ignore_index=True)
+    st.session_state["df_teachers"] = pd.concat(
+        [cur_df, pd.DataFrame([ordered], columns=TEACHER_COLS)], ignore_index=True
+    )
 
 
 def save_schools(df_s: pd.DataFrame):
@@ -341,13 +343,60 @@ def calc_duration(d):
     return f"වසර {diff.years}, මාස {diff.months}, දින {diff.days}"
 
 
-def build_print_html(df_view, cols, paper_size="A4 landscape", font_px=10, title_suffix="A4 Landscape"):
-    th = "".join(f"<th>{html.escape(COL_LABELS_SI.get(c, str(c)))}</th>" for c in cols)
-    trs = []
-    for idx, (_, r) in enumerate(df_view.iterrows(), start=1):
-        tds = f"<td>{idx}</td>" + "".join(f"<td>{html.escape(str(r.get(c, '')))}</td>" for c in cols)
-        trs.append(f"<tr>{tds}</tr>")
+def build_grouped_print_html(
+    df_view: pd.DataFrame,
+    cols: list[str],
+    paper_size: str = "A4 landscape",
+    font_px: float = 9.5,
+    title_suffix: str = "School-wise Grouped Report",
+) -> str:
     now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
+    df_sorted = df_view.copy()
+    df_sorted["_school_sort"] = df_sorted["School"].astype(str).str.strip()
+    df_sorted = df_sorted.sort_values(by=["_school_sort", "Teacher_Name"], kind="stable")
+
+    th = "".join(f"<th>{html.escape(COL_LABELS_SI.get(c, str(c)))}</th>" for c in cols)
+    sections_html = []
+
+    for school_name, grp in df_sorted.groupby("_school_sort", sort=False):
+        div_val = ", ".join(sorted({str(x).strip() for x in grp["Division"] if str(x).strip()}))
+        cen_val = ", ".join(sorted({str(x).strip() for x in grp["Census_No"] if str(x).strip()}))
+
+        subj_counts = (
+            grp["Appointment_Subject"]
+            .astype(str)
+            .replace("", "සඳහන් කර නැත")
+            .value_counts()
+        )
+        subj_summary = " | ".join(
+            f"{html.escape(k)}: <b>{v}</b>" for k, v in subj_counts.items()
+        )
+
+        trs = []
+        for idx, (_, r) in enumerate(grp.iterrows(), start=1):
+            tds = f"<td>{idx}</td>" + "".join(
+                f"<td>{html.escape(str(r.get(c, '')))}</td>" for c in cols
+            )
+            trs.append(f"<tr>{tds}</tr>")
+
+        sections_html.append(
+            f"""
+            <div class="school-block">
+                <div class="school-header">
+                    <div>
+                        <span class="school-title">🏫 {html.escape(school_name or 'පාසල සඳහන් කර නැත')}</span>
+                        <span class="meta"> | කොට්ඨාසය: {html.escape(div_val or '-')} | සංගණන අංකය: {html.escape(cen_val or '-')} | මුළු ගුරුවරු: <b>{len(grp)}</b></span>
+                    </div>
+                    <div class="subj-totals"><b>විෂය Total:</b> {subj_summary}</div>
+                </div>
+                <table>
+                    <thead><tr><th>අංකය</th>{th}</tr></thead>
+                    <tbody>{"".join(trs)}</tbody>
+                </table>
+            </div>
+            """
+        )
+
     return f"""
     <!DOCTYPE html>
     <html>
@@ -356,8 +405,13 @@ def build_print_html(df_view, cols, paper_size="A4 landscape", font_px=10, title
         <style>
             @page {{ size: {paper_size}; margin: 8mm; }}
             body {{ font-family: Arial, "Noto Sans Sinhala", sans-serif; margin: 6px; color: #111827; }}
-            .bar {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }}
+            .bar {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }}
             .btn {{ background: #1e3a8a; color: #fff; border: none; padding: 7px 15px; border-radius: 5px; cursor: pointer; font-weight: 600; }}
+            .school-block {{ margin-bottom: 16px; page-break-inside: avoid; }}
+            .school-header {{ background: #eff6ff; border: 1px solid #93c5fd; border-left: 5px solid #1d4ed8; padding: 6px 10px; border-radius: 4px; margin-bottom: 4px; }}
+            .school-title {{ font-size: 13px; font-weight: 700; color: #1e3a8a; }}
+            .meta {{ font-size: 11px; color: #374151; }}
+            .subj-totals {{ font-size: 11px; color: #0f172a; margin-top: 3px; }}
             table {{ width: 100%; border-collapse: collapse; font-size: {font_px}px; table-layout: auto; }}
             th, td {{ border: 1px solid #333; padding: 3px 5px; text-align: left; word-break: break-word; vertical-align: top; }}
             th {{ background: #e5e7eb; font-weight: bold; }}
@@ -370,14 +424,147 @@ def build_print_html(df_view, cols, paper_size="A4 landscape", font_px=10, title
     <body>
         <div class="bar">
             <div>
-                <b>වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය — ගුරු තොරතුරු වාර්තාව ({title_suffix})</b><br>
-                <small>මුද්‍රණය කළ දිනය: {now_s} | මුළු ගණන: {len(df_view)}</small>
+                <b>වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය — පාසල් අනුපිළිවෙළට ගුරු වාර්තාව ({title_suffix})</b><br>
+                <small>මුද්‍රණය කළ දිනය: {now_s} | මුළු පාසල්: {df_sorted["_school_sort"].nunique()} | මුළු ගුරුවරු: {len(df_sorted)}</small>
             </div>
             <button class="btn" onclick="window.print()">🖨️ Print ({title_suffix})</button>
         </div>
+        {"".join(sections_html)}
+    </body>
+    </html>
+    """
+
+
+def build_subject_summary_df(
+    df_view: pd.DataFrame, include_other_subjects: bool = False
+) -> pd.DataFrame:
+    if df_view.empty:
+        return pd.DataFrame(columns=["Subject", "Schools_Count", "Teachers_Count"])
+
+    records = []
+    for _, r in df_view.iterrows():
+        school = str(r.get("School", "")).strip() or "සඳහන් කර නැත"
+        main_sub = str(r.get("Appointment_Subject", "")).strip() or "සඳහන් කර නැත"
+        records.append((school, main_sub))
+
+        if include_other_subjects:
+            for col in ("Other_Subject_1", "Other_Subject_2", "Other_Subject_3"):
+                sub = str(r.get(col, "")).strip()
+                if sub and sub != "නැත":
+                    records.append((school, sub))
+
+    sub_df = pd.DataFrame(records, columns=["School", "Subject"])
+    summary = (
+        sub_df.groupby("Subject", as_index=False)
+        .agg(
+            Schools_Count=("School", "nunique"),
+            Teachers_Count=("School", "count"),
+        )
+        .sort_values(by=["Teachers_Count", "Subject"], ascending=[False, True], kind="stable")
+        .reset_index(drop=True)
+    )
+    return summary
+
+
+def build_school_subject_matrix(
+    df_view: pd.DataFrame, include_other_subjects: bool = False
+) -> pd.DataFrame:
+    if df_view.empty:
+        return pd.DataFrame()
+
+    rows = []
+    for _, r in df_view.iterrows():
+        school = str(r.get("School", "")).strip() or "සඳහන් කර නැත"
+        main_sub = str(r.get("Appointment_Subject", "")).strip() or "සඳහන් කර නැත"
+        rows.append({"School": school, "Subject": main_sub})
+        if include_other_subjects:
+            for col in ("Other_Subject_1", "Other_Subject_2", "Other_Subject_3"):
+                sub = str(r.get(col, "")).strip()
+                if sub and sub != "නැත":
+                    rows.append({"School": school, "Subject": sub})
+
+    m_df = pd.DataFrame(rows)
+    matrix = pd.crosstab(m_df["School"], m_df["Subject"])
+    matrix["Total"] = matrix.sum(axis=1)
+    matrix = matrix.sort_index()
+    totals_row = matrix.sum(axis=0).to_frame().T
+    totals_row.index = ["TOTAL (සියලුම පාසල්)"]
+    return pd.concat([matrix, totals_row], axis=0)
+
+
+def build_subject_summary_a4_html(
+    summary_df: pd.DataFrame,
+    title_suffix: str = "A4 Summary",
+    orientation: str = "portrait",
+    filters_note: str = "",
+) -> str:
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
+    total_teachers = int(summary_df["Teachers_Count"].sum()) if not summary_df.empty else 0
+
+    trs = []
+    for idx, (_, r) in enumerate(summary_df.iterrows(), start=1):
+        trs.append(
+            f"<tr>"
+            f"<td class='num'>{idx}</td>"
+            f"<td>{html.escape(str(r['Subject']))}</td>"
+            f"<td class='num'>{int(r['Schools_Count'])}</td>"
+            f"<td class='num'><b>{int(r['Teachers_Count'])}</b></td>"
+            f"</tr>"
+        )
+
+    total_row = (
+        f"<tr class='total-row'>"
+        f"<td colspan='2'><b>මුළු එකතුව (Grand Total)</b></td>"
+        f"<td class='num'>-</td>"
+        f"<td class='num'><b>{total_teachers}</b></td>"
+        f"</tr>"
+    )
+
+    return f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="utf-8">
+        <style>
+            @page {{ size: A4 {orientation}; margin: 12mm; }}
+            body {{ font-family: Arial, "Noto Sans Sinhala", sans-serif; margin: 10px; color: #111827; }}
+            .bar {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 2px solid #1e3a8a; padding-bottom: 8px; }}
+            .btn {{ background: #1e3a8a; color: #fff; border: none; padding: 7px 15px; border-radius: 5px; cursor: pointer; font-weight: 600; }}
+            .meta {{ font-size: 11px; color: #4b5563; margin-top: 2px; }}
+            table {{ width: 100%; border-collapse: collapse; font-size: 11px; }}
+            th, td {{ border: 1px solid #333; padding: 5px 8px; vertical-align: middle; }}
+            th {{ background: #e5e7eb; font-weight: 700; text-align: left; }}
+            td.num, th.num {{ text-align: right; }}
+            tr.total-row td {{ background: #dbeafe; font-size: 12px; border-top: 2px solid #1e3a8a; }}
+            @media print {{
+                .btn {{ display: none; }}
+                body {{ margin: 0; }}
+            }}
+        </style>
+    </head>
+    <body>
+        <div class="bar">
+            <div>
+                <div style="font-size:15px; font-weight:700; color:#1e3a8a;">
+                    වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය — විෂය Total Summary ({title_suffix})
+                </div>
+                <div class="meta">මුද්‍රණය කළ දිනය: {now_s} | {html.escape(filters_note)}</div>
+            </div>
+            <button class="btn" onclick="window.print()">🖨️ Print A4 Summary</button>
+        </div>
         <table>
-            <thead><tr><th>අංකය</th>{th}</tr></thead>
-            <tbody>{"".join(trs)}</tbody>
+            <thead>
+                <tr>
+                    <th style="width:55px;">අංකය</th>
+                    <th>විෂය (Subject Category)</th>
+                    <th class="num" style="width:110px;">පාසල් ගණන</th>
+                    <th class="num" style="width:120px;">ගුරුවරු ගණන</th>
+                </tr>
+            </thead>
+            <tbody>
+                {"".join(trs)}
+                {total_row}
+            </tbody>
         </table>
     </body>
     </html>
@@ -600,10 +787,10 @@ elif nav == "🔍 සෙවීම (Search Only)":
         )
 
 # ---------------------------------------------------------
-# 3. RECORDS & PRINT (A3 FULL SHEET + A4 CUSTOM FIELDS)
+# 3. RECORDS & PRINT (SCHOOL-WISE + A3/A4 + SUBJECT SUMMARY)
 # ---------------------------------------------------------
 elif nav == "📋 නාමලේඛනය & Print":
-    st.subheader("📋 ගුරු නාමලේඛනය සහ Print (A3 Full & A4 Custom Fields)")
+    st.subheader("📋 ගුරු නාමලේඛනය (පාසල් අනුපිළිවෙළට) & Print")
     if df_teachers.empty:
         st.info("දත්ත නැත.")
     else:
@@ -627,17 +814,33 @@ elif nav == "📋 නාමලේඛනය & Print":
                 | view_df["NIC"].str.lower().str.contains(q, na=False)
             ]
 
-        edited = st.data_editor(view_df, num_rows="dynamic", use_container_width=True)
-        if st.button("💾 Save Table Changes", type="primary"):
-            if fd == "සියල්ල" and fs == "සියල්ල" and not fq.strip():
-                save_teachers(edited)
-            else:
-                rem = df_teachers.drop(view_df.index)
-                save_teachers(pd.concat([rem, edited], ignore_index=True))
-            st.success("✅ Save විය.")
+        view_df = view_df.sort_values(by=["School", "Teacher_Name"], kind="stable")
+
+        st.markdown("### 🏫 පාසල් අනුව විෂය Total & ගුරු විස්තර (Screen View)")
+        for school_name, grp in view_df.groupby("School", sort=False):
+            subj_counts = (
+                grp["Appointment_Subject"]
+                .astype(str)
+                .replace("", "සඳහන් කර නැත")
+                .value_counts()
+            )
+            subj_text = " | ".join(f"**{k}**: {v}" for k, v in subj_counts.items())
+            census_val = ", ".join(sorted({str(x).strip() for x in grp["Census_No"] if str(x).strip()}))
+
+            with st.expander(
+                f"🏫 {school_name or 'පාසල සඳහන් කර නැත'}  (සංගණන: {census_val or '-'} | ගුරුවරු: {len(grp)})",
+                expanded=True,
+            ):
+                st.markdown(f"**විෂය Total:** {subj_text}")
+                show_cols = [c for c in TEACHER_COLS if c != "Timestamp"]
+                st.dataframe(
+                    grp[show_cols].rename(columns=COL_LABELS_SI),
+                    use_container_width=True,
+                    hide_index=True,
+                )
 
         st.divider()
-        st.markdown("### 🖨️ Print වාර්තා ලබාගැනීම")
+        st.markdown("### 🖨️ Print වාර්තා ලබාගැනීම (පාසල් අනුපිළිවෙළට)")
         print_mode = st.radio(
             "Print ක්‍රමය තෝරන්න:",
             [
@@ -649,21 +852,23 @@ elif nav == "📋 නාමලේඛනය & Print":
 
         if print_mode == "🗞️ A3 Landscape (මුළු Sheet එකම - සියලුම Fields)":
             full_cols = [c for c in TEACHER_COLS if c != "Timestamp"]
-            if not edited.empty:
+            if not view_df.empty:
                 components.html(
-                    build_print_html(edited, full_cols, paper_size="A3 landscape", font_px=7.5, title_suffix="A3 Landscape - Full Sheet"),
-                    height=520,
+                    build_grouped_print_html(
+                        view_df,
+                        full_cols,
+                        paper_size="A3 landscape",
+                        font_px=7.5,
+                        title_suffix="A3 Landscape - School-wise Full",
+                    ),
+                    height=580,
                     scrolling=True,
                 )
         else:
             default_a4_cols = [
-                "Census_No",
-                "Division",
-                "School",
                 "Teacher_Name",
                 "NIC",
                 "Appointment_Subject",
-                "Appointment_Subject_Other",
                 "Other_Subject_1",
                 "Other_Subject_2",
                 "Other_Subject_3",
@@ -678,12 +883,74 @@ elif nav == "📋 නාමලේඛනය & Print":
                 default=[c for c in default_a4_cols if c in selectable],
                 format_func=lambda x: f"{COL_LABELS_SI.get(x, x)} ({x})",
             )
-            if sel_cols and not edited.empty:
+            if sel_cols and not view_df.empty:
                 components.html(
-                    build_print_html(edited, sel_cols, paper_size="A4 landscape", font_px=10, title_suffix="A4 Landscape"),
-                    height=520,
+                    build_grouped_print_html(
+                        view_df,
+                        sel_cols,
+                        paper_size="A4 landscape",
+                        font_px=9.5,
+                        title_suffix="A4 Landscape - School-wise",
+                    ),
+                    height=580,
                     scrolling=True,
                 )
+
+        st.divider()
+        st.markdown("### 📊 විෂය Total Summary (Category Wise — A4 කොළයට Print)")
+
+        sc1, sc2, sc3 = st.columns([2, 2, 2])
+        with sc1:
+            inc_other_subs = st.checkbox(
+                "Other_Subject_1..3 විෂයනුත් ඇතුළත් කරන්න",
+                value=False,
+                key="inc_other_subs",
+            )
+        with sc2:
+            a4_orient = st.radio(
+                "A4 Print Orientation",
+                ["portrait", "landscape"],
+                horizontal=True,
+                key="a4_sum_orient",
+            )
+        with sc3:
+            show_matrix = st.checkbox(
+                "පාසල් × විෂය Matrix Table පෙන්වන්න",
+                value=False,
+                key="show_school_sub_matrix",
+            )
+
+        summary_df = build_subject_summary_df(view_df, include_other_subjects=inc_other_subs)
+        if not summary_df.empty:
+            summary_si = summary_df.rename(
+                columns={
+                    "Subject": "විෂය",
+                    "Schools_Count": "පාසල් ගණන",
+                    "Teachers_Count": "ගුරුවරු ගණන",
+                }
+            )
+            st.dataframe(summary_si, use_container_width=True, hide_index=True)
+
+            filter_note = f"කොට්ඨාසය: {fd} | පාසල: {fs} | ගුරුවරු: {len(view_df)}"
+            sum_title = "All Assigned Subjects" if inc_other_subs else "Appointment Subjects"
+            components.html(
+                build_subject_summary_a4_html(
+                    summary_df,
+                    title_suffix=sum_title,
+                    orientation=a4_orient,
+                    filters_note=filter_note,
+                ),
+                height=440,
+                scrolling=True,
+            )
+
+            if show_matrix:
+                matrix_df = build_school_subject_matrix(
+                    view_df, include_other_subjects=inc_other_subs
+                )
+                if not matrix_df.empty:
+                    st.markdown("#### 🏫 පාසල් අනුව විෂය Total Matrix")
+                    st.dataframe(matrix_df, use_container_width=True)
 
 # ---------------------------------------------------------
 # 4. SCHOOLS & CENSUS
@@ -702,7 +969,9 @@ elif nav == "🏫 පාසල් & සංගණන":
         st.write("")
         if st.button("➕ Add", use_container_width=True) and sn.strip():
             new_s = pd.DataFrame([{"Division": sd, "School": sn.strip(), "Census_No": sc.strip()}])
-            merged = pd.concat([df_schools, new_s], ignore_index=True).drop_duplicates(subset=["Division", "School"], keep="last")
+            merged = pd.concat([df_schools, new_s], ignore_index=True).drop_duplicates(
+                subset=["Division", "School"], keep="last"
+            )
             save_schools(merged)
             st.success("✅ එකතු විය.")
             st.rerun()
@@ -722,7 +991,11 @@ elif nav == "⚙️ Master Dropdowns":
         div_t = st.text_area("කොට්ඨාස (Divisions)", "\n".join(lists_dict["Divisions"]), height=120)
         tr_t = st.text_area("මාරුවීම් (Transfer Types)", "\n".join(lists_dict["Transfer_Types"]), height=120)
     with c2:
-        sub_t = st.text_area("විෂයයන් (පත්වීම් + ඉගැන්විය හැකි 3ටම ඒකයි)", "\n".join(lists_dict["Subjects"]), height=220)
+        sub_t = st.text_area(
+            "විෂයයන් (පත්වීම් + ඉගැන්විය හැකි 3ටම ඒකයි)",
+            "\n".join(lists_dict["Subjects"]),
+            height=220,
+        )
         qual_t = st.text_area("සුදුසුකම් (Qualifications)", "\n".join(lists_dict["Qualifications"]), height=130)
 
     if st.button("💾 Save Master Lists", type="primary"):
@@ -783,7 +1056,9 @@ elif nav == "📤 Excel Upload":
                     cn = str(r[c_cen]).strip() if c_cen else ""
                     rows_s.append({"Division": dn, "School": sn, "Census_No": cn})
                 if rows_s:
-                    merged_s = pd.concat([df_schools, pd.DataFrame(rows_s)], ignore_index=True).drop_duplicates(subset=["Division", "School"], keep="last")
+                    merged_s = pd.concat([df_schools, pd.DataFrame(rows_s)], ignore_index=True).drop_duplicates(
+                        subset=["Division", "School"], keep="last"
+                    )
                     save_schools(merged_s)
             st.success("✅ Sync විය.")
 
@@ -830,7 +1105,10 @@ elif nav == "📤 Excel Upload":
                     m = df_schools[df_schools["School"].str.strip() == rec["School"]]
                     if not m.empty:
                         rec["Census_No"] = str(m.iloc[0]["Census_No"]).strip()
-                for d_col, dur_col in [("First_Appointment_Date", "Total_Service_Duration"), ("Present_School_Date", "School_Service_Duration")]:
+                for d_col, dur_col in [
+                    ("First_Appointment_Date", "Total_Service_Duration"),
+                    ("Present_School_Date", "School_Service_Duration"),
+                ]:
                     if rec[d_col] and not rec[dur_col]:
                         try:
                             pd_d = pd.to_datetime(rec[d_col]).date()
