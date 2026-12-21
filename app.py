@@ -37,6 +37,16 @@ st.markdown(
             margin-top: 4px;
             margin-bottom: 8px;
         }
+        .retirement-box {
+            background: #fdf4ff;
+            border-left: 4px solid #9333ea;
+            padding: 8px 12px;
+            border-radius: 5px;
+            font-weight: 600;
+            color: #6b21a8;
+            margin-top: 4px;
+            margin-bottom: 8px;
+        }
         .census-box {
             background: #f0fdf4;
             border-left: 4px solid #16a34a;
@@ -81,6 +91,7 @@ TEACHER_COLS = [
     "Gender",
     "NIC",
     "DOB",
+    "Retirement_Date",
     "Phone",
     "Address",
     "Qualification",
@@ -106,11 +117,12 @@ COL_LABELS_SI = {
     "Gender": "ස්ත්‍රී/පුරුෂ",
     "NIC": "ජා.හැ. අංකය",
     "DOB": "උපන් දිනය",
+    "Retirement_Date": "විශ්‍රාම යන දිනය",
     "Phone": "දුරකථන අංකය",
     "Address": "ලිපිනය",
     "Qualification": "සුදුසුකම",
     "First_Appointment_Date": "මුල් පත්වීම් දිනය",
-    "Total_Service_Duration": "මුළු සේවා කාලය",
+    "Total_Service_Duration": "කලාපයේ සේවා කාලය",
     "Present_School_Date": "පාසලට පැමිණි දිනය",
     "School_Service_Duration": "පාසලේ සේවා කාලය",
     "Appointment_Subject": "පත්වීම් විෂය",
@@ -405,10 +417,68 @@ def parse_date_safe(val: str):
         return None
 
 
+def calc_retirement_date(dob_val) -> str:
+    d = dob_val if isinstance(dob_val, date) else parse_date_safe(dob_val)
+    if not d:
+        return ""
+    ret_d = d + relativedelta(years=60)
+    return ret_d.strftime("%Y-%m-%d")
+
+
+def calc_duration(d):
+    if not d:
+        return ""
+    dt = d if isinstance(d, date) else parse_date_safe(d)
+    if not dt:
+        return ""
+    today = date.today()
+    if dt > today:
+        return "වලංගු නොවන දිනයකි"
+    diff = relativedelta(today, dt)
+    return f"වසර {diff.years}, මාස {diff.months}, දින {diff.days}"
+
+
+def calc_service_years_float(d) -> float | None:
+    if not d:
+        return None
+    dt = d if isinstance(d, date) else parse_date_safe(d)
+    if not dt:
+        return None
+    today = date.today()
+    if dt > today:
+        return None
+    diff = relativedelta(today, dt)
+    return diff.years + diff.months / 12.0 + diff.days / 365.25
+
+
+def enrich_teachers_df(df_t: pd.DataFrame) -> pd.DataFrame:
+    """Auto-calculate Retirement_Date, Total_Service_Duration, and School_Service_Duration."""
+    if df_t.empty:
+        out = pd.DataFrame(columns=TEACHER_COLS)
+        return out
+    work = df_t.copy()
+    for c in TEACHER_COLS:
+        if c not in work.columns:
+            work[c] = ""
+    work = work[TEACHER_COLS].fillna("").astype(str)
+
+    for idx, r in work.iterrows():
+        dob_d = parse_date_safe(r.get("DOB", ""))
+        if dob_d:
+            work.at[idx, "Retirement_Date"] = calc_retirement_date(dob_d)
+        fd_d = parse_date_safe(r.get("First_Appointment_Date", ""))
+        if fd_d:
+            work.at[idx, "Total_Service_Duration"] = calc_duration(fd_d)
+        sd_d = parse_date_safe(r.get("Present_School_Date", ""))
+        if sd_d:
+            work.at[idx, "School_Service_Duration"] = calc_duration(sd_d)
+    return work
+
+
 def deduplicate_teachers_df(df_t: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     if df_t.empty or "NIC" not in df_t.columns:
-        return df_t.copy(), 0
-    work = df_t.copy()
+        return enrich_teachers_df(df_t), 0
+    work = enrich_teachers_df(df_t)
     work["_nic_norm"] = work["NIC"].apply(normalize_nic)
     non_empty = work[work["_nic_norm"] != ""]
     empty = work[work["_nic_norm"] == ""]
@@ -514,10 +584,7 @@ def load_sheet_data():
             [(list(r) + [""] * len(raw_hdrs))[: len(raw_hdrs)] for r in t_vals[1:]],
             columns=raw_hdrs,
         )
-        for c in TEACHER_COLS:
-            if c not in df_t.columns:
-                df_t[c] = ""
-        df_t = df_t[TEACHER_COLS].fillna("").astype(str)
+        df_t = enrich_teachers_df(df_t)
     else:
         df_t = pd.DataFrame(columns=TEACHER_COLS)
 
@@ -576,10 +643,6 @@ def save_teachers(df_t: pd.DataFrame):
     sh = get_sheet()
     ws_t = ensure_ws(sh, TEACHERS_WS_NAME, TEACHER_COLS, rows=1000)
     df_clean, _ = deduplicate_teachers_df(df_t)
-    for c in TEACHER_COLS:
-        if c not in df_clean.columns:
-            df_clean[c] = ""
-    df_clean = df_clean[TEACHER_COLS].fillna("").astype(str)
     rows = [TEACHER_COLS] + df_clean.values.tolist()
     ws_t.clear()
     ws_t.update("A1", rows, value_input_option="USER_ENTERED")
@@ -589,7 +652,8 @@ def save_teachers(df_t: pd.DataFrame):
 def append_teacher_row(row_dict: dict):
     sh = get_sheet()
     ws_t = ensure_ws(sh, TEACHERS_WS_NAME, TEACHER_COLS, rows=1000)
-    ordered = [str(row_dict.get(c, "")).strip() for c in TEACHER_COLS]
+    enriched = enrich_teachers_df(pd.DataFrame([row_dict])).iloc[0].to_dict()
+    ordered = [str(enriched.get(c, "")).strip() for c in TEACHER_COLS]
     ws_t.append_row(ordered, value_input_option="USER_ENTERED")
     cur_df = st.session_state.get("df_teachers", pd.DataFrame(columns=TEACHER_COLS))
     st.session_state["df_teachers"] = pd.concat(
@@ -604,10 +668,11 @@ def update_teacher_by_nic(original_nic_norm: str, updated_row: dict) -> bool:
     mask = cur_df["NIC"].apply(normalize_nic) == original_nic_norm
     if not mask.any():
         return False
+    enriched = enrich_teachers_df(pd.DataFrame([updated_row])).iloc[0].to_dict()
     for col in TEACHER_COLS:
         if col == "Timestamp":
             continue
-        cur_df.loc[mask, col] = str(updated_row.get(col, "")).strip()
+        cur_df.loc[mask, col] = str(enriched.get(col, "")).strip()
     save_teachers(cur_df)
     return True
 
@@ -631,16 +696,6 @@ def save_schools(df_s: pd.DataFrame):
     ws_s.clear()
     ws_s.update("A1", rows, value_input_option="USER_ENTERED")
     st.session_state["df_schools"] = df_clean.copy()
-
-
-def calc_duration(d):
-    if not d or not isinstance(d, date):
-        return ""
-    today = date.today()
-    if d > today:
-        return "වලංගු නොවන දිනයකි"
-    diff = relativedelta(today, d)
-    return f"වසර {diff.years}, මාස {diff.months}, දින {diff.days}"
 
 
 def sort_df_by_school_and_subject(df_in: pd.DataFrame) -> pd.DataFrame:
@@ -960,7 +1015,7 @@ st.markdown(
 
 enable_keyboard_nav()
 
-df_teachers = st.session_state["df_teachers"]
+df_teachers = enrich_teachers_df(st.session_state["df_teachers"])
 df_schools = st.session_state["df_schools"]
 lists_dict = st.session_state["lists_dict"]
 rid = st.session_state["reset_id"]
@@ -991,12 +1046,15 @@ if nav == "📝 ඇතුළත් කිරීම":
     with p3:
         nic = st.text_input("ජාතික හැඳුනුම්පත් අංකය (NIC) *", key=f"nic_{rid}")
 
-    p4, p5, p6 = st.columns([2, 2, 3])
+    p4, p5, p6, p7 = st.columns([2, 2, 2, 3])
     with p4:
         dob = st.date_input("උපන් දිනය", value=None, min_value=date(1955, 1, 1), max_value=date.today(), key=f"dob_{rid}")
     with p5:
-        phone = st.text_input("දුරකථන අංකය", key=f"phone_{rid}")
+        ret_date_str = calc_retirement_date(dob)
+        st.markdown(f'<div class="retirement-box">විශ්‍රාම යන දිනය (60): {ret_date_str or "---"}</div>', unsafe_allow_html=True)
     with p6:
+        phone = st.text_input("දුරකථන අංකය", key=f"phone_{rid}")
+    with p7:
         address = st.text_input("පෞද්ගලික ලිපිනය", key=f"addr_{rid}")
 
     s1, s2 = st.columns([3, 2])
@@ -1009,7 +1067,7 @@ if nav == "📝 ඇතුළත් කිරීම":
     with d1:
         first_date = st.date_input("මුල් පත්වීම් දිනය", value=None, min_value=date(1975, 1, 1), max_value=date.today(), key=f"fd_{rid}")
         total_dur = calc_duration(first_date)
-        st.markdown(f'<div class="duration-box">මුළු සේවා කාලය: {total_dur or "---"}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="duration-box">කලාපයේ / මුළු සේවා කාලය: {total_dur or "---"}</div>', unsafe_allow_html=True)
     with d2:
         sch_date = st.date_input("පාසලට පැමිණි දිනය", value=None, min_value=date(1975, 1, 1), max_value=date.today(), key=f"sd_{rid}")
         sch_dur = calc_duration(sch_date)
@@ -1064,6 +1122,7 @@ if nav == "📝 ඇතුළත් කිරීම":
                         "Gender": gender,
                         "NIC": nic_clean,
                         "DOB": dob.strftime("%Y-%m-%d") if dob else "",
+                        "Retirement_Date": calc_retirement_date(dob),
                         "Phone": phone.strip(),
                         "Address": address.strip(),
                         "Qualification": qual,
@@ -1119,6 +1178,17 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
         with s6:
             q_divs = st.multiselect("📍 කොට්ඨාස", lists_dict["Divisions"], placeholder="සියල්ල...")
 
+        st.markdown("**📅 විශ්‍රාම යන දිනය (Pension Date) සහ පාසලේ සේවා කාලය අනුව Search:**")
+        r1, r2, r3, r4 = st.columns([1.5, 1.5, 1.5, 1.5])
+        with r1:
+            q_ret_from = st.date_input("Pension Date සිට", value=None, min_value=date(1990, 1, 1), max_value=date(2100, 12, 31), key="q_ret_from")
+        with r2:
+            q_ret_to = st.date_input("Pension Date දක්වා", value=None, min_value=date(1990, 1, 1), max_value=date(2100, 12, 31), key="q_ret_to")
+        with r3:
+            q_sch_min_yrs = st.number_input("පාසල් සේවා කාලය Min (වසර)", min_value=0.0, max_value=50.0, value=0.0, step=0.5, key="q_sch_min")
+        with r4:
+            q_sch_max_yrs = st.number_input("පාසල් සේවා කාලය Max (වසර, 0=සීමාවක් නැත)", min_value=0.0, max_value=50.0, value=0.0, step=0.5, key="q_sch_max")
+
         res_df = clean_df.copy()
         if q_divs:
             div_set = {str(x).strip() for x in q_divs}
@@ -1148,6 +1218,22 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
             ]
         if q_name:
             res_df = res_df[res_df["Teacher_Name"].str.contains(q_name, case=False, na=False, regex=False)]
+        if q_ret_from:
+            res_df = res_df[res_df["Retirement_Date"].apply(lambda x: (parse_date_safe(x) or date.min) >= q_ret_from)]
+        if q_ret_to:
+            res_df = res_df[res_df["Retirement_Date"].apply(lambda x: (parse_date_safe(x) or date.max) <= q_ret_to)]
+        if q_sch_min_yrs > 0:
+            res_df = res_df[
+                res_df["Present_School_Date"].apply(
+                    lambda x: (calc_service_years_float(x) if calc_service_years_float(x) is not None else -1.0) >= q_sch_min_yrs
+                )
+            ]
+        if q_sch_max_yrs > 0:
+            res_df = res_df[
+                res_df["Present_School_Date"].apply(
+                    lambda x: (calc_service_years_float(x) if calc_service_years_float(x) is not None else 9999.0) <= q_sch_max_yrs
+                )
+            ]
 
         res_df = sort_df_by_school_and_subject(res_df)
         display_cols = [c for c in TEACHER_COLS if c != "Timestamp"]
@@ -1164,7 +1250,8 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
                 t_name = str(r.get("Teacher_Name", "")).strip() or "නම නැත"
                 t_nic = str(r.get("NIC", "")).strip()
                 t_sch = normalize_school_label(r.get("School", ""))
-                lbl = f"{idx + 1}. {t_name} | NIC: {t_nic or '-'} | {t_sch}"
+                t_ret = str(r.get("Retirement_Date", "")).strip() or "-"
+                lbl = f"{idx + 1}. {t_name} | NIC: {t_nic or '-'} | Pension: {t_ret} | {t_sch}"
                 edit_options.append(lbl)
                 edit_map[lbl] = r.to_dict()
 
@@ -1205,29 +1292,33 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
                 with e6:
                     e_nic = st.text_input("ජා.හැ. අංකය (NIC) *", value=str(cur_rec.get("NIC", "")).strip())
 
-                e7, e8, e9 = st.columns([2, 2, 3])
+                e7, e8, e9, e10 = st.columns([2, 2, 2, 3])
                 with e7:
                     e_dob = st.date_input("උපන් දිනය", value=parse_date_safe(cur_rec.get("DOB", "")), min_value=date(1955, 1, 1), max_value=date.today())
                 with e8:
-                    e_phone = st.text_input("දුරකථන අංකය", value=str(cur_rec.get("Phone", "")).strip())
+                    st.text_input("විශ්‍රාම යන දිනය (Auto 60 yrs)", value=calc_retirement_date(e_dob), disabled=True)
                 with e9:
+                    e_phone = st.text_input("දුරකථන අංකය", value=str(cur_rec.get("Phone", "")).strip())
+                with e10:
                     e_addr = st.text_input("පෞද්ගලික ලිපිනය", value=str(cur_rec.get("Address", "")).strip())
 
-                e10, e11 = st.columns([3, 2])
-                with e10:
+                e11, e12 = st.columns([3, 2])
+                with e11:
                     q_opts = list(dict.fromkeys(lists_dict["Qualifications"] + ([str(cur_rec.get("Qualification", "")).strip()] if str(cur_rec.get("Qualification", "")).strip() else [])))
                     cur_q = str(cur_rec.get("Qualification", "")).strip()
                     e_qual = st.selectbox("සුදුසුකම", q_opts, index=q_opts.index(cur_q) if cur_q in q_opts else 0)
-                with e11:
+                with e12:
                     t_opts = list(dict.fromkeys(lists_dict["Transfer_Types"] + ([str(cur_rec.get("Transfer_Request", "")).strip()] if str(cur_rec.get("Transfer_Request", "")).strip() else [])))
                     cur_t = str(cur_rec.get("Transfer_Request", "")).strip()
                     e_tr = st.selectbox("මාරුවීම් ඉල්ලුම්", t_opts, index=t_opts.index(cur_t) if cur_t in t_opts else 0)
 
-                e12, e13 = st.columns(2)
-                with e12:
-                    e_fd = st.date_input("මුල් පත්වීම් දිනය", value=parse_date_safe(cur_rec.get("First_Appointment_Date", "")), min_value=date(1975, 1, 1), max_value=date.today())
+                e13, e14 = st.columns(2)
                 with e13:
+                    e_fd = st.date_input("මුල් පත්වීම් දිනය", value=parse_date_safe(cur_rec.get("First_Appointment_Date", "")), min_value=date(1975, 1, 1), max_value=date.today())
+                    st.caption(f"කලාපයේ සේවා කාලය (Auto): {calc_duration(e_fd) or '-'}")
+                with e14:
                     e_sd = st.date_input("පාසලට පැමිණි දිනය", value=parse_date_safe(cur_rec.get("Present_School_Date", "")), min_value=date(1975, 1, 1), max_value=date.today())
+                    st.caption(f"පාසලේ සේවා කාලය (Auto): {calc_duration(e_sd) or '-'}")
 
                 master_subjects = sort_subjects_by_custom_order(lists_dict["Subjects"])
                 cur_asub = str(cur_rec.get("Appointment_Subject", "")).strip()
@@ -1283,6 +1374,7 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
                                 "Gender": e_gender,
                                 "NIC": new_nic_clean,
                                 "DOB": e_dob.strftime("%Y-%m-%d") if e_dob else "",
+                                "Retirement_Date": calc_retirement_date(e_dob),
                                 "Phone": e_phone.strip(),
                                 "Address": e_addr.strip(),
                                 "Qualification": e_qual,
@@ -1335,14 +1427,15 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
             print_cols = st.multiselect(
                 "Print සඳහා අවශ්‍ය Fields:",
                 options=display_cols,
-                default=["Division", "School", "Census_No", "Teacher_Name", "Gender", "NIC", "Appointment_Subject", "Phone"],
+                default=["Division", "School", "Census_No", "Teacher_Name", "NIC", "Retirement_Date", "Appointment_Subject", "School_Service_Duration"],
                 format_func=lambda x: f"{COL_LABELS_SI.get(x, x)}",
             )
             if print_cols:
                 div_lbl = ", ".join(q_divs) if q_divs else "සියල්ල"
                 sch_lbl = ", ".join(q_schools) if q_schools else "සියල්ල"
                 sub_lbl = ", ".join(q_subjs) if q_subjs else "සියල්ල"
-                s_note = f"කොට්ඨාස: {div_lbl} | පාසල්: {sch_lbl} | පත්වීම් විෂයන්: {sub_lbl}"
+                ret_lbl = f"{q_ret_from or '-'} සිට {q_ret_to or '-'}"
+                s_note = f"කොට්ඨාස: {div_lbl} | පාසල්: {sch_lbl} | පත්වීම් විෂයන්: {sub_lbl} | Pension: {ret_lbl}"
                 components.html(build_search_print_html(res_df, print_cols, search_note=s_note), height=480, scrolling=True)
 
 elif nav == "📋 නාමලේඛනය & Print":
@@ -1415,9 +1508,8 @@ elif nav == "📋 නාමලේඛනය & Print":
                 )
         else:
             default_a4_cols = [
-                "Teacher_Name", "NIC", "Appointment_Subject", "Other_Subject_1",
-                "Other_Subject_2", "Other_Subject_3", "Total_Service_Duration",
-                "School_Service_Duration", "Transfer_Request",
+                "Teacher_Name", "NIC", "Retirement_Date", "Appointment_Subject",
+                "Total_Service_Duration", "School_Service_Duration", "Transfer_Request",
             ]
             selectable = [c for c in TEACHER_COLS if c != "Timestamp"]
             sel_cols = st.multiselect(
@@ -1551,17 +1643,17 @@ elif nav == "📤 Excel Upload":
                     m = df_schools[df_schools["School"].str.strip() == rec["School"]]
                     if not m.empty:
                         rec["Census_No"] = str(m.iloc[0]["Census_No"]).strip()
+                if rec.get("DOB"):
+                    rec["Retirement_Date"] = calc_retirement_date(rec["DOB"])
                 for d_col, dur_col in [
                     ("First_Appointment_Date", "Total_Service_Duration"),
                     ("Present_School_Date", "School_Service_Duration"),
                 ]:
-                    if rec[d_col] and not rec[dur_col]:
-                        try:
-                            pd_d = pd.to_datetime(rec[d_col]).date()
+                    if rec[d_col]:
+                        pd_d = parse_date_safe(rec[d_col])
+                        if pd_d:
                             rec[d_col] = pd_d.strftime("%Y-%m-%d")
                             rec[dur_col] = calc_duration(pd_d)
-                        except Exception:
-                            pass
                 recs.append(rec)
             if recs:
                 save_teachers(pd.concat([df_teachers, pd.DataFrame(recs)], ignore_index=True))
