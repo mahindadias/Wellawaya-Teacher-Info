@@ -1109,7 +1109,7 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
             canon_subs = [canonical_subject_label(x) for x in raw_subs]
             subj_unique = sort_subjects_by_custom_order(list(dict.fromkeys(raw_subs + canon_subs)))
             q_subjs = st.multiselect(
-                "📚 පත්වීම් විෂයන් (කිහිපයක් තෝරන්න පුළුවන්)",
+                "📚 පත්වීම් විෂය පමණක් (Appointment_Subject — කිහිපයක් තෝරන්න පුළුවන්)",
                 subj_unique,
                 placeholder="සියල්ල...",
             )
@@ -1130,14 +1130,14 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
             q_norms = {normalize_subject_text(x) for x in q_subjs}
             q_canons = {canonical_subject_label(x) for x in q_subjs}
 
-            def _match_any_subject(val: str) -> bool:
+            def _match_appointment_subject_only(val: str) -> bool:
                 v_norm = normalize_subject_text(val)
+                if not v_norm:
+                    return False
                 v_canon = canonical_subject_label(val)
-                if v_norm in q_norms or v_canon in q_canons:
-                    return True
-                return any(qn in v_norm for qn in q_norms)
+                return v_norm in q_norms or v_canon in q_canons
 
-            res_df = res_df[res_df["Appointment_Subject"].apply(_match_any_subject)]
+            res_df = res_df[res_df["Appointment_Subject"].apply(_match_appointment_subject_only)]
         if q_genders:
             g_set = {str(x).strip() for x in q_genders}
             res_df = res_df[res_df["Gender"].astype(str).str.strip().isin(g_set)]
@@ -1342,7 +1342,7 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
                 div_lbl = ", ".join(q_divs) if q_divs else "සියල්ල"
                 sch_lbl = ", ".join(q_schools) if q_schools else "සියල්ල"
                 sub_lbl = ", ".join(q_subjs) if q_subjs else "සියල්ල"
-                s_note = f"කොට්ඨාස: {div_lbl} | පාසල්: {sch_lbl} | විෂයන්: {sub_lbl}"
+                s_note = f"කොට්ඨාස: {div_lbl} | පාසල්: {sch_lbl} | පත්වීම් විෂයන්: {sub_lbl}"
                 components.html(build_search_print_html(res_df, print_cols, search_note=s_note), height=480, scrolling=True)
 
 elif nav == "📋 නාමලේඛනය & Print":
