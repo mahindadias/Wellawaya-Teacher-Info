@@ -453,14 +453,10 @@ def calc_service_years_float(d) -> float | None:
 
 def enrich_teachers_df(df_t: pd.DataFrame) -> pd.DataFrame:
     """Auto-calculate Retirement_Date, Total_Service_Duration, and School_Service_Duration."""
-    if df_t.empty:
-        out = pd.DataFrame(columns=TEACHER_COLS)
-        return out
+    if df_t is None or df_t.empty:
+        return pd.DataFrame(columns=TEACHER_COLS)
     work = df_t.copy()
-    for c in TEACHER_COLS:
-        if c not in work.columns:
-            work[c] = ""
-    work = work[TEACHER_COLS].fillna("").astype(str)
+    work = work.reindex(columns=TEACHER_COLS, fill_value="").fillna("").astype(str)
 
     for idx, r in work.iterrows():
         dob_d = parse_date_safe(r.get("DOB", ""))
@@ -476,8 +472,8 @@ def enrich_teachers_df(df_t: pd.DataFrame) -> pd.DataFrame:
 
 
 def deduplicate_teachers_df(df_t: pd.DataFrame) -> tuple[pd.DataFrame, int]:
-    if df_t.empty or "NIC" not in df_t.columns:
-        return enrich_teachers_df(df_t), 0
+    if df_t is None or df_t.empty:
+        return pd.DataFrame(columns=TEACHER_COLS), 0
     work = enrich_teachers_df(df_t)
     work["_nic_norm"] = work["NIC"].apply(normalize_nic)
     non_empty = work[work["_nic_norm"] != ""]
@@ -596,10 +592,7 @@ def load_sheet_data():
             [(list(r) + [""] * len(s_hdrs))[: len(s_hdrs)] for r in s_vals[1:]],
             columns=s_hdrs,
         )
-        for c in ["Division", "School", "Census_No"]:
-            if c not in df_s.columns:
-                df_s[c] = ""
-        df_s = df_s[["Division", "School", "Census_No"]].fillna("").astype(str)
+        df_s = df_s.reindex(columns=["Division", "School", "Census_No"], fill_value="").fillna("").astype(str)
     else:
         df_s = pd.DataFrame(columns=["Division", "School", "Census_No"])
 
@@ -691,7 +684,7 @@ def delete_teacher_by_nic(nic_norm: str) -> bool:
 def save_schools(df_s: pd.DataFrame):
     sh = get_sheet()
     ws_s = ensure_ws(sh, "Schools", ["Division", "School", "Census_No"], rows=300)
-    df_clean = df_s[["Division", "School", "Census_No"]].fillna("").astype(str)
+    df_clean = df_s.reindex(columns=["Division", "School", "Census_No"], fill_value="").fillna("").astype(str)
     rows = [["Division", "School", "Census_No"]] + df_clean.values.tolist()
     ws_s.clear()
     ws_s.update("A1", rows, value_input_option="USER_ENTERED")
@@ -699,9 +692,9 @@ def save_schools(df_s: pd.DataFrame):
 
 
 def sort_df_by_school_and_subject(df_in: pd.DataFrame) -> pd.DataFrame:
-    if df_in.empty:
-        return df_in.copy()
-    work = df_in.copy()
+    if df_in is None or df_in.empty:
+        return enrich_teachers_df(df_in)
+    work = enrich_teachers_df(df_in)
     work["_sch_grp"] = work["School"].apply(normalize_school_label)
     work["_sch_is_missing"] = (work["_sch_grp"] == "පාසල සඳහන් කර නැත").astype(int)
     work["_sub_r"] = work["Appointment_Subject"].apply(lambda x: subject_rank(x)[0])
@@ -792,7 +785,7 @@ def build_school_wise_print_html(
         <div class="bar">
             <div>
                 <b>වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය — පාසල අනුව ගුරු වාර්තාව ({title_suffix})</b><br>
-                <small>මුද්‍රණය කළ දිනය: {now_s} | {html.escape(filter_note)} | මුළු පාසල්: {df_sorted["_sch_grp"].nunique()} | මුළු ගුරුවරු: {len(df_sorted)}</small>
+                <small>මුද්‍රණය කළ දිනය: {now_s} | {html.escape(filter_note)} | මුළු පාසල්: {df_sorted["_sch_grp"].nunique() if "_sch_grp" in df_sorted.columns else 0} | මුළු ගුරුවරු: {len(df_sorted)}</small>
             </div>
             <button class="btn" onclick="window.print()">🖨️ Print ({title_suffix})</button>
         </div>
@@ -954,8 +947,9 @@ def build_search_print_html(df_res: pd.DataFrame, cols: list[str], search_note: 
 
 def build_excel_download(df_out: pd.DataFrame) -> bytes:
     buf = io.BytesIO()
+    safe_out = df_out.reindex(columns=[c for c in TEACHER_COLS if c != "Timestamp"], fill_value="")
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        df_out.rename(columns=COL_LABELS_SI).to_excel(writer, index=False, sheet_name="Teachers")
+        safe_out.rename(columns=COL_LABELS_SI).to_excel(writer, index=False, sheet_name="Teachers")
         ws = writer.sheets["Teachers"]
         ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
         ws.page_setup.paperSize = ws.PAPERSIZE_A4
@@ -1237,16 +1231,22 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
 
         res_df = sort_df_by_school_and_subject(res_df)
         display_cols = [c for c in TEACHER_COLS if c != "Timestamp"]
+        safe_res_df = enrich_teachers_df(res_df.reindex(columns=TEACHER_COLS, fill_value=""))
 
-        st.dataframe(res_df[display_cols].rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True, height=400)
-        st.markdown(f'<div class="total-banner">📊 මුළු ගුරුවරු ගණන (Total Teachers): {len(res_df)}</div>', unsafe_allow_html=True)
+        st.dataframe(
+            safe_res_df[display_cols].rename(columns=COL_LABELS_SI),
+            use_container_width=True,
+            hide_index=True,
+            height=400,
+        )
+        st.markdown(f'<div class="total-banner">📊 මුළු ගුරුවරු ගණන (Total Teachers): {len(safe_res_df)}</div>', unsafe_allow_html=True)
 
-        if not res_df.empty:
+        if not safe_res_df.empty:
             st.divider()
             st.markdown("### ✏️ සෙවූ ප්‍රතිඵලය Edit / Delete කිරීම")
             edit_options = []
             edit_map = {}
-            for idx, (_, r) in enumerate(res_df.iterrows()):
+            for idx, (_, r) in enumerate(safe_res_df.iterrows()):
                 t_name = str(r.get("Teacher_Name", "")).strip() or "නම නැත"
                 t_nic = str(r.get("NIC", "")).strip()
                 t_sch = normalize_school_label(r.get("School", ""))
@@ -1407,7 +1407,7 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
         with dl1:
             st.download_button(
                 "📊 Excel (.xlsx) Download",
-                data=build_excel_download(res_df[display_cols]),
+                data=build_excel_download(safe_res_df[display_cols]),
                 file_name="wellawaya_search_results.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 use_container_width=True,
@@ -1415,7 +1415,7 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
         with dl2:
             st.download_button(
                 "⬇️ CSV Download",
-                data=res_df[display_cols].rename(columns=COL_LABELS_SI).to_csv(index=False).encode("utf-8-sig"),
+                data=safe_res_df[display_cols].rename(columns=COL_LABELS_SI).to_csv(index=False).encode("utf-8-sig"),
                 file_name="wellawaya_search_results.csv",
                 mime="text/csv",
                 use_container_width=True,
@@ -1423,7 +1423,7 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
         with dl3:
             show_search_print = st.toggle("🖨️ Print Preview (Search Results)", value=False)
 
-        if show_search_print and not res_df.empty:
+        if show_search_print and not safe_res_df.empty:
             print_cols = st.multiselect(
                 "Print සඳහා අවශ්‍ය Fields:",
                 options=display_cols,
@@ -1436,7 +1436,7 @@ elif nav == "🔍 සෙවීම (Search, Print & Download)":
                 sub_lbl = ", ".join(q_subjs) if q_subjs else "සියල්ල"
                 ret_lbl = f"{q_ret_from or '-'} සිට {q_ret_to or '-'}"
                 s_note = f"කොට්ඨාස: {div_lbl} | පාසල්: {sch_lbl} | පත්වීම් විෂයන්: {sub_lbl} | Pension: {ret_lbl}"
-                components.html(build_search_print_html(res_df, print_cols, search_note=s_note), height=480, scrolling=True)
+                components.html(build_search_print_html(safe_res_df, print_cols, search_note=s_note), height=480, scrolling=True)
 
 elif nav == "📋 නාමලේඛනය & Print":
     st.subheader("📋 ගුරු නාමලේඛනය (පාසල අනුව) & විෂය Summary Print")
