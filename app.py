@@ -1098,9 +1098,9 @@ if "loaded" not in st.session_state:
         st.stop()
 
 NAV_OPTIONS = [
+    "📝 ඇතුළත් කිරීම",
     "🔍 සෙවීම (Search & Pension Year Range)",
     "⚠️ Duplicate NIC (Check & Fix)",
-    "📝 ඇතුළත් කිරීම",
     "📋 නාමලේඛනය",
     "📊 Summary Sheet",
     "🖨️ A4 Form Print",
@@ -1386,7 +1386,10 @@ def render_print_a4_page():
     components.html(a4_html_sidebar, height=840, scrolling=True)
 
 
-if nav == "🔍 සෙවීම (Search & Pension Year Range)":
+if nav == "📝 ඇතුළත් කිරීම":
+    render_entry_form()
+
+elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
     st.subheader("🔍 Pension Year Range / Date Search (From Birth Date)")
     df_teachers = st.session_state["df_teachers"]
     lists_dict = st.session_state["lists_dict"]
@@ -1519,9 +1522,6 @@ if nav == "🔍 සෙවීම (Search & Pension Year Range)":
 
 elif nav == "⚠️ Duplicate NIC (Check & Fix)":
     render_duplicate_nic_section(key_prefix="tab_dup")
-
-elif nav == "📝 ඇතුළත් කිරීම":
-    render_entry_form()
 
 elif nav == "📋 නාමලේඛනය":
     render_list_editor()
