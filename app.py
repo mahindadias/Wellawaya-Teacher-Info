@@ -1,3 +1,4 @@
+import html
 import io
 import re
 import unicodedata
@@ -119,9 +120,9 @@ COL_LABELS_SI = {
     "Teacher_Name": "ගුරුභවතාගේ නම",
     "Gender": "ස්ත්‍රී/පුරුෂ",
     "NIC": "ජා.හැ. අංකය",
-    "Birth_Date": "උපන් දිනය (Birth Date)",
-    "DOB": "විශ්‍රාම යන දිනය (Pension Date)",
-    "Phone": "දුරකථන අංකය",
+    "Birth_Date": "උපන් දිනය",
+    "DOB": "විශ්‍රාම දිනය",
+    "Phone": "දුරකථන",
     "Address": "ලිපිනය",
     "Qualification": "සුදුසුකම",
     "First_Appointment_Date": "මුල් පත්වීම් දිනය",
@@ -129,11 +130,11 @@ COL_LABELS_SI = {
     "Present_School_Date": "පාසලට පැමිණි දිනය",
     "School_Service_Duration": "පාසලේ සේවා කාලය",
     "Appointment_Subject": "පත්වීම් විෂය",
-    "Appointment_Subject_Other": "වෙනත් ගුරුවරුන් හේතුව",
+    "Appointment_Subject_Other": "වෙනත් හේතුව",
     "Other_Subject_1": "වෙනත් විෂය 1",
     "Other_Subject_2": "වෙනත් විෂය 2",
     "Other_Subject_3": "වෙනත් විෂය 3",
-    "Transfer_Request": "මාරුවීම් ඉල්ලුම්",
+    "Transfer_Request": "මාරුවීම්",
     "Other_Details": "වෙනත් විස්තර",
 }
 
@@ -328,8 +329,6 @@ DEFAULT_LISTS = {
 
 GENDER_OPTIONS = ["නැත", "ස්ත්‍රී", "පුරුෂ"]
 
-_SCHOOL_ALIAS_MAP = {}
-
 
 def normalize_subject_text(val: str) -> str:
     txt = re.sub(r"\s+", " ", str(val or "").strip())
@@ -372,20 +371,13 @@ def _clean_unicode_spaces(val: str) -> str:
     txt = unicodedata.normalize("NFC", str(val or ""))
     txt = re.sub(r"[\u200b\u200c\u200d\ufeff]", "", txt)
     txt = txt.replace("\u00a0", " ")
-    txt = re.sub(r"\s+", " ", txt).strip()
-    txt = re.sub(r"\s*/\s*", " / ", txt)
-    txt = re.sub(r"\s*-\s*", " - ", txt)
-    return txt
+    return re.sub(r"\s+", " ", txt).strip()
 
 
 def normalize_school_label(val: str) -> str:
     txt = _clean_unicode_spaces(val)
     if not txt or txt.lower() in ("nan", "none", "null", "-", "නැත"):
         return "නැත"
-    key_norm = txt.lower()
-    for alias, canon in _SCHOOL_ALIAS_MAP.items():
-        if key_norm == _clean_unicode_spaces(alias).lower():
-            return _clean_unicode_spaces(canon) or "නැත"
     return txt
 
 
@@ -395,8 +387,7 @@ def normalize_census_no(val: str) -> str:
         return ""
     if re.fullmatch(r"\d+\.0+", txt):
         txt = txt.split(".", 1)[0]
-    txt = re.sub(r"[\s\-]+", "", txt).upper()
-    return txt
+    return re.sub(r"[\s\-]+", "", txt).upper()
 
 
 def school_name_fallback_key(val: str) -> str:
@@ -406,20 +397,15 @@ def school_name_fallback_key(val: str) -> str:
     return "NAME:" + re.sub(r"[\s\W_]+", "", s, flags=re.UNICODE).lower()
 
 
-def build_census_lookup(df_schools: pd.DataFrame, df_teachers: pd.DataFrame) -> dict[str, str]:
+def build_census_lookup(df_schools: pd.DataFrame | None, df_teachers: pd.DataFrame | None) -> dict[str, str]:
     lookup: dict[str, str] = {}
-    if df_schools is not None and not df_schools.empty:
-        for _, r in df_schools.iterrows():
-            s_key = school_name_fallback_key(r.get("School", ""))
-            c_norm = normalize_census_no(r.get("Census_No", ""))
-            if s_key and c_norm and s_key not in lookup:
-                lookup[s_key] = c_norm
-    if df_teachers is not None and not df_teachers.empty:
-        for _, r in df_teachers.iterrows():
-            s_key = school_name_fallback_key(r.get("School", ""))
-            c_norm = normalize_census_no(r.get("Census_No", ""))
-            if s_key and c_norm and s_key not in lookup:
-                lookup[s_key] = c_norm
+    for df in (df_schools, df_teachers):
+        if df is not None and not df.empty:
+            for _, r in df.iterrows():
+                k = school_name_fallback_key(r.get("School", ""))
+                c = normalize_census_no(r.get("Census_No", ""))
+                if k and c and k not in lookup:
+                    lookup[k] = c
     return lookup
 
 
@@ -429,70 +415,57 @@ def resolve_census_no_for_school(
     df_schools: pd.DataFrame | None = None,
     df_teachers: pd.DataFrame | None = None,
 ) -> str:
-    c_norm = normalize_census_no(census_val)
-    if c_norm:
-        return c_norm
-    s_key = school_name_fallback_key(school_val)
-    if not s_key:
+    c = normalize_census_no(census_val)
+    if c:
+        return c
+    k = school_name_fallback_key(school_val)
+    if not k:
         return "නැත"
     lookup = build_census_lookup(
         df_schools if df_schools is not None else st.session_state.get("df_schools"),
         df_teachers if df_teachers is not None else st.session_state.get("df_teachers"),
     )
-    return lookup.get(s_key, "නැත")
+    return lookup.get(k, "නැත")
 
 
 def count_schools_from_teachers_census(df_in: pd.DataFrame) -> int:
-    """Count unique schools strictly from Teachers records using Census_No (1 Census_No = 1 school)."""
     if df_in is None or df_in.empty or "Census_No" not in df_in.columns:
         return 0
-    census_set = {
-        normalize_census_no(v)
-        for v in df_in["Census_No"].tolist()
-        if normalize_census_no(v)
-    }
-    return len(census_set)
+    return len({normalize_census_no(v) for v in df_in["Census_No"].tolist() if normalize_census_no(v)})
 
 
 def build_school_summary_from_teachers(df_in: pd.DataFrame) -> pd.DataFrame:
-    """Build school summary directly from Teachers records grouped by Census_No (1 Census_No = 1 school)."""
     cols = ["Census_No", "Division", "School", "Teachers_Count", "School_Count"]
     if df_in is None or df_in.empty:
         return pd.DataFrame(columns=cols)
-
     work = df_in.copy().reindex(columns=TEACHER_COLS, fill_value="").fillna("").astype(str)
     work["_cen_norm"] = work["Census_No"].apply(normalize_census_no)
     work = work[work["_cen_norm"] != ""]
     if work.empty:
         return pd.DataFrame(columns=cols)
-
     rows = []
     for cen_no, grp in work.groupby("_cen_norm", sort=True):
         divs = sorted({d.strip() for d in grp["Division"].tolist() if d.strip() and d.strip() != "නැත"})
         schools = [normalize_school_label(s) for s in grp["School"].tolist() if normalize_school_label(s) != "නැත"]
-        school_label = schools[0] if schools else "නැත"
-        rows.append(
-            {
-                "Census_No": cen_no,
-                "Division": ", ".join(divs) if divs else "නැත",
-                "School": school_label,
-                "Teachers_Count": int(len(grp)),
-                "School_Count": 1,
-            }
-        )
-
+        rows.append({
+            "Census_No": cen_no,
+            "Division": ", ".join(divs) if divs else "නැත",
+            "School": schools[0] if schools else "නැත",
+            "Teachers_Count": int(len(grp)),
+            "School_Count": 1,
+        })
     return pd.DataFrame(rows, columns=cols)
 
 
 def deduplicate_school_options(schools: list[str]) -> list[str]:
-    seen_keys = set()
+    seen = set()
     cleaned = []
     for raw in schools:
         lbl = normalize_school_label(raw)
         key = school_name_fallback_key(lbl)
-        if not key or key in seen_keys:
+        if not key or key in seen:
             continue
-        seen_keys.add(key)
+        seen.add(key)
         cleaned.append(lbl)
     return ["නැත"] + sorted(cleaned)
 
@@ -524,14 +497,6 @@ def parse_date_safe(val) -> date | None:
         return None
 
 
-def format_date_input_text(val) -> str:
-    d = parse_date_safe(val)
-    if d:
-        return d.strftime("%Y-%m-%d")
-    txt = str(val).strip() if val else ""
-    return txt if txt else "නැත"
-
-
 def calc_pension_date_from_birth_date(birth_val) -> str:
     bday = parse_date_safe(birth_val)
     if not bday:
@@ -550,9 +515,7 @@ def calc_duration(d):
     return f"වසර {diff.years}, මාස {diff.months}, දින {diff.days}"
 
 
-def enrich_teachers_df(
-    df_t: pd.DataFrame, df_schools: pd.DataFrame | None = None
-) -> tuple[pd.DataFrame, bool]:
+def enrich_teachers_df(df_t: pd.DataFrame, df_schools: pd.DataFrame | None = None) -> tuple[pd.DataFrame, bool]:
     if df_t is None or df_t.empty:
         return pd.DataFrame(columns=TEACHER_COLS), False
     work = df_t.copy().reindex(columns=TEACHER_COLS, fill_value="").fillna("").astype(str)
@@ -566,10 +529,7 @@ def enrich_teachers_df(
             changed = True
 
         cen_raw = str(r.get("Census_No", "")).strip()
-        cen_norm = normalize_census_no(cen_raw)
-        if not cen_norm:
-            s_key = school_name_fallback_key(sch_norm)
-            cen_norm = lookup.get(s_key, "")
+        cen_norm = normalize_census_no(cen_raw) or lookup.get(school_name_fallback_key(sch_norm), "")
         cen_final = cen_norm or "නැත"
         if cen_final != cen_raw:
             work.at[idx, "Census_No"] = cen_final
@@ -656,13 +616,6 @@ def ensure_ws(sh, title: str, headers: list[str], rows: int = 1500):
     hdrs = [str(h).strip() for h in ws.row_values(1)]
     if not hdrs:
         ws.update("A1", [headers], value_input_option="USER_ENTERED")
-    elif "Birth_Date" not in hdrs and title == TEACHERS_WS_NAME:
-        if "DOB" in hdrs:
-            idx = hdrs.index("DOB")
-            hdrs.insert(idx, "Birth_Date")
-        else:
-            hdrs.append("Birth_Date")
-        ws.update("A1", [hdrs], value_input_option="USER_ENTERED")
     return ws
 
 
@@ -693,13 +646,7 @@ def sync_summary_sheet(df_teachers: pd.DataFrame, sh=None) -> pd.DataFrame:
     school_total = count_schools_from_teachers_census(clean_df)
 
     target_sh = sh or get_sheet()
-    ws_sum = ensure_ws(
-        target_sh,
-        SUMMARY_WS_NAME,
-        ["Metric", "Value", "Updated_At"],
-        rows=max(200, len(summary_df) + 20),
-    )
-
+    ws_sum = ensure_ws(target_sh, SUMMARY_WS_NAME, ["Metric", "Value", "Updated_At"], rows=max(200, len(summary_df) + 20))
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     kpi_rows = [
         ["School_Total_From_Teachers_Census_No", school_total, now_str],
@@ -708,13 +655,7 @@ def sync_summary_sheet(df_teachers: pd.DataFrame, sh=None) -> pd.DataFrame:
         ["Census_No", "Division", "School", "Teachers_Count", "School_Count"],
     ]
     detail_rows = [
-        [
-            str(r["Census_No"]),
-            str(r["Division"]),
-            str(r["School"]),
-            int(r["Teachers_Count"]),
-            int(r["School_Count"]),
-        ]
+        [str(r["Census_No"]), str(r["Division"]), str(r["School"]), int(r["Teachers_Count"]), int(r["School_Count"])]
         for _, r in summary_df.iterrows()
     ]
     total_row = ["SCHOOL TOTAL", "", "", int(summary_df["Teachers_Count"].sum()) if not summary_df.empty else 0, school_total]
@@ -792,14 +733,11 @@ def append_teacher_row(row_dict: dict):
     )
     enriched, _ = enrich_teachers_df(pd.DataFrame([row_copy]), st.session_state.get("df_schools"))
     row_map = {c: str(enriched.iloc[0].get(c, "")).strip() for c in TEACHER_COLS}
-
     sheet_hdrs = [str(h).strip() for h in ws_t.row_values(1)]
     ordered = [row_map.get(h, "") for h in sheet_hdrs] if sheet_hdrs else [row_map.get(c, "") for c in TEACHER_COLS]
-
     ws_t.append_row(ordered, value_input_option="USER_ENTERED")
     cur_df = st.session_state.get("df_teachers", pd.DataFrame(columns=TEACHER_COLS))
-    new_row_df = pd.DataFrame([row_map], columns=TEACHER_COLS)
-    updated_df = pd.concat([cur_df, new_row_df], ignore_index=True)
+    updated_df = pd.concat([cur_df, pd.DataFrame([row_map], columns=TEACHER_COLS)], ignore_index=True)
     st.session_state["df_teachers"] = updated_df
     sync_summary_sheet(updated_df, sh=sh)
 
@@ -814,18 +752,87 @@ def build_excel_download(df_out: pd.DataFrame) -> bytes:
     return buf.getvalue()
 
 
+def build_search_results_a4_html(df_res: pd.DataFrame, filter_summary: str = "") -> str:
+    cols = [
+        "Census_No", "Division", "School", "Teacher_Name", "Gender",
+        "NIC", "Birth_Date", "DOB", "Appointment_Subject", "Phone",
+    ]
+    safe = df_res.reindex(columns=cols, fill_value="").fillna("").astype(str)
+    school_cnt = count_schools_from_teachers_census(df_res)
+    teacher_cnt = len(safe)
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    ths = "".join(f"<th>{html.escape(COL_LABELS_SI.get(c, c))}</th>" for c in cols)
+    trs = []
+    for i, (_, r) in enumerate(safe.iterrows(), start=1):
+        tds = "".join(f"<td>{html.escape(str(r[c]))}</td>" for c in cols)
+        trs.append(f"<tr><td>{i}</td>{tds}</tr>")
+    rows_html = "\n".join(trs) if trs else f'<tr><td colspan="{len(cols) + 1}" style="text-align:center;">දත්ත නැත</td></tr>'
+
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    @page {{ size: A4 landscape; margin: 8mm; }}
+    body {{
+      font-family: "Noto Sans Sinhala", "Nirmala UI", Arial, sans-serif;
+      color: #111827;
+      margin: 0;
+      padding: 10px;
+      font-size: 10px;
+    }}
+    .hdr {{
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      border-bottom: 2px solid #1e3a8a;
+      padding-bottom: 6px;
+      margin-bottom: 8px;
+    }}
+    .hdr h2 {{ margin: 0; font-size: 15px; color: #1e3a8a; }}
+    .meta {{ font-size: 10px; color: #374151; }}
+    .summary-bar {{
+      background: #fefce8;
+      border: 1px solid #eab308;
+      padding: 6px 10px;
+      margin-bottom: 8px;
+      font-weight: 700;
+      font-size: 11px;
+    }}
+    table {{ width: 100%; border-collapse: collapse; }}
+    th, td {{
+      border: 1px solid #6b7280;
+      padding: 4px 5px;
+      text-align: left;
+      word-break: break-word;
+    }}
+    th {{ background: #eff6ff; color: #1e3a8a; font-weight: 700; }}
+    tr {{ page-break-inside: avoid; }}
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <h2>වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය — Search Report (A4)</h2>
+    <div class="meta">Generated: {html.escape(now_str)}</div>
+  </div>
+  <div class="summary-bar">
+    Search Count — ගුරුවරු: {teacher_cnt} | පාසල් (Unique Census_No): {school_cnt}
+    {f" | Filters: {html.escape(filter_summary)}" if filter_summary else ""}
+  </div>
+  <table>
+    <thead><tr><th>#</th>{ths}</tr></thead>
+    <tbody>{rows_html}</tbody>
+  </table>
+</body>
+</html>"""
+
+
 def build_blank_a4_form_html(divisions: list[str], qualifications: list[str], transfers: list[str]) -> str:
     def _checks(items: list[str]) -> str:
         clean = [x for x in items if x and x != "නැත"]
         clean.append("නැත")
-        return "".join(
-            f'<span class="chk"><span class="box"></span>{x}</span>' for x in dict.fromkeys(clean)
-        )
-
-    div_html = _checks(divisions)
-    gen_html = _checks(["ස්ත්‍රී", "පුරුෂ"])
-    qual_html = _checks(qualifications)
-    tr_html = _checks(transfers)
+        return "".join(f'<span class="chk"><span class="box"></span>{html.escape(x)}</span>' for x in dict.fromkeys(clean))
 
     return f"""<!DOCTYPE html>
 <html>
@@ -833,122 +840,38 @@ def build_blank_a4_form_html(divisions: list[str], qualifications: list[str], tr
   <meta charset="utf-8">
   <style>
     @page {{ size: A4 portrait; margin: 10mm; }}
-    body {{
-      font-family: "Noto Sans Sinhala", "Nirmala UI", Arial, sans-serif;
-      color: #111827;
-      margin: 0;
-      padding: 12px;
-      font-size: 12px;
-    }}
-    .hdr {{
-      text-align: center;
-      border-bottom: 2px solid #1e3a8a;
-      padding-bottom: 8px;
-      margin-bottom: 12px;
-    }}
+    body {{ font-family: "Noto Sans Sinhala", "Nirmala UI", Arial, sans-serif; color: #111827; margin: 0; padding: 12px; font-size: 12px; }}
+    .hdr {{ text-align: center; border-bottom: 2px solid #1e3a8a; padding-bottom: 8px; margin-bottom: 12px; }}
     .hdr h2 {{ margin: 0; font-size: 17px; color: #1e3a8a; }}
-    .hdr p {{ margin: 2px 0 0; font-size: 12px; color: #374151; }}
     table {{ width: 100%; border-collapse: collapse; }}
-    td {{
-      border: 1px solid #4b5563;
-      padding: 7px 8px;
-      vertical-align: top;
-    }}
+    td {{ border: 1px solid #4b5563; padding: 7px 8px; vertical-align: top; }}
     .lbl {{ font-weight: 700; width: 28%; background: #f8fafc; }}
     .chk {{ display: inline-flex; align-items: center; margin-right: 12px; margin-bottom: 4px; }}
-    .box {{
-      display: inline-block;
-      width: 12px; height: 12px;
-      border: 1.4px solid #111827;
-      margin-right: 5px;
-    }}
-    .date-boxes span {{
-      display: inline-block;
-      width: 18px; height: 18px;
-      border: 1px solid #111827;
-      margin-right: 2px;
-      text-align: center;
-      font-size: 10px;
-      line-height: 18px;
-      color: #6b7280;
-    }}
-    .sep {{ margin: 0 5px; font-weight: 700; }}
+    .box {{ display: inline-block; width: 12px; height: 12px; border: 1.4px solid #111827; margin-right: 5px; }}
     .line {{ border-bottom: 1px dotted #6b7280; height: 18px; }}
-    .sig-row {{ margin-top: 26px; display: flex; justify-content: space-between; }}
-    .sig {{ width: 45%; border-top: 1px solid #111827; text-align: center; padding-top: 4px; font-size: 11px; }}
   </style>
 </head>
 <body>
-  <div class="hdr">
-    <h2>වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය</h2>
-    <p>ගුරු තොරතුරු ඇතුළත් කිරීමේ පෝරමය (Manual Entry - A4)</p>
-  </div>
+  <div class="hdr"><h2>වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය — ගුරු තොරතුරු පෝරමය (A4)</h2></div>
   <table>
-    <tr><td class="lbl">කොට්ඨාසය *</td><td>{div_html}</td></tr>
+    <tr><td class="lbl">කොට්ඨාසය *</td><td>{_checks(divisions)}</td></tr>
     <tr><td class="lbl">පාසලේ නම *</td><td><div class="line"></div></td></tr>
     <tr><td class="lbl">සංගණන අංකය</td><td><div class="line"></div></td></tr>
-    <tr><td class="lbl">ගුරුභවතාගේ සම්පූර්ණ නම *</td><td><div class="line"></div></td></tr>
-    <tr><td class="lbl">ස්ත්‍රී / පුරුෂ භාවය</td><td>{gen_html}</td></tr>
-    <tr><td class="lbl">ජාතික හැඳුනුම්පත් අංකය (NIC) *</td><td><div class="line"></div></td></tr>
-    <tr>
-      <td class="lbl">උපන් දිනය *</td>
-      <td class="date-boxes">
-        <span>Y</span><span>Y</span><span>Y</span><span>Y</span><span class="sep">-</span>
-        <span>M</span><span>M</span><span class="sep">-</span>
-        <span>D</span><span>D</span>
-      </td>
-    </tr>
-    <tr><td class="lbl">දුරකථන අංකය</td><td><div class="line"></div></td></tr>
-    <tr><td class="lbl">පෞද්ගලික ලිපිනය</td><td><div class="line"></div><div class="line"></div></td></tr>
-    <tr><td class="lbl">සුදුසුකම</td><td>{qual_html}</td></tr>
-    <tr><td class="lbl">මාරුවීම් ඉල්ලුම්</td><td>{tr_html}</td></tr>
-    <tr>
-      <td class="lbl">මුල් පත්වීම් දිනය</td>
-      <td class="date-boxes">
-        <span>Y</span><span>Y</span><span>Y</span><span>Y</span><span class="sep">-</span>
-        <span>M</span><span>M</span><span class="sep">-</span>
-        <span>D</span><span>D</span>
-      </td>
-    </tr>
-    <tr>
-      <td class="lbl">පාසලට පැමිණි දිනය</td>
-      <td class="date-boxes">
-        <span>Y</span><span>Y</span><span>Y</span><span>Y</span><span class="sep">-</span>
-        <span>M</span><span>M</span><span class="sep">-</span>
-        <span>D</span><span>D</span>
-      </td>
-    </tr>
+    <tr><td class="lbl">ගුරුභවතාගේ නම *</td><td><div class="line"></div></td></tr>
+    <tr><td class="lbl">ස්ත්‍රී / පුරුෂ</td><td>{_checks(["ස්ත්‍රී", "පුරුෂ"])}</td></tr>
+    <tr><td class="lbl">NIC *</td><td><div class="line"></div></td></tr>
+    <tr><td class="lbl">උපන් දිනය *</td><td><div class="line"></div></td></tr>
+    <tr><td class="lbl">දුරකථන</td><td><div class="line"></div></td></tr>
+    <tr><td class="lbl">ලිපිනය</td><td><div class="line"></div></td></tr>
+    <tr><td class="lbl">සුදුසුකම</td><td>{_checks(qualifications)}</td></tr>
+    <tr><td class="lbl">මාරුවීම්</td><td>{_checks(transfers)}</td></tr>
+    <tr><td class="lbl">මුල් පත්වීම් දිනය</td><td><div class="line"></div></td></tr>
+    <tr><td class="lbl">පාසලට පැමිණි දිනය</td><td><div class="line"></div></td></tr>
     <tr><td class="lbl">පත්වීම් විෂය *</td><td><div class="line"></div></td></tr>
-    <tr><td class="lbl">වෙනත් විෂය 1 / 2 / 3</td><td><div class="line"></div></td></tr>
-    <tr><td class="lbl">වෙනත් විස්තර</td><td><div class="line"></div><div class="line"></div></td></tr>
+    <tr><td class="lbl">වෙනත් විස්තර</td><td><div class="line"></div></td></tr>
   </table>
-  <div class="sig-row">
-    <div class="sig">ගුරුභවතාගේ අත්සන / දිනය</div>
-    <div class="sig">විදුහල්පති නිර්දේශය / අත්සන / නිල මුද්‍රාව</div>
-  </div>
 </body>
 </html>"""
-
-
-def render_grouped_school_view(df_in: pd.DataFrame, title: str = "🏫 පාසල් අනුව වාර්තාව (Census_No අනුව)"):
-    st.markdown(f"#### {title}")
-    if df_in is None or df_in.empty:
-        st.info("පෙන්වීමට දත්ත නැත.")
-        return
-    view_df = df_in.copy()
-    view_df["_sch_clean"] = view_df["School"].apply(normalize_school_label)
-    view_df["_cen_norm"] = view_df["Census_No"].apply(normalize_census_no)
-    view_df["_grp_key"] = view_df["_cen_norm"].apply(lambda x: x if x else "__NO_CENSUS__")
-    display_cols = [c for c in TEACHER_COLS if c != "Timestamp"]
-    for grp_key, grp in view_df.groupby("_grp_key", sort=True):
-        school_name = grp["_sch_clean"].iloc[0]
-        if grp_key == "__NO_CENSUS__":
-            header_lbl = f"⚠️ Census_No නැති Records (ගුරුවරු: {len(grp)})"
-        else:
-            header_lbl = f"Census_No: {grp_key} — {school_name} (පාසල්: 1 | ගුරුවරු: {len(grp)})"
-        with st.expander(header_lbl, expanded=False):
-            safe_grp = grp.reindex(columns=display_cols, fill_value="")
-            st.dataframe(safe_grp.rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True)
 
 
 if "loaded" not in st.session_state:
@@ -963,8 +886,8 @@ if "loaded" not in st.session_state:
         st.stop()
 
 NAV_OPTIONS = [
-    "🔍 සෙවීම (Search & Pension Year Range)",
     "📝 ඇතුළත් කිරීම",
+    "🔍 සෙවීම (Search & Pension Year Range)",
     "📋 නාමලේඛනය",
     "📊 Summary Sheet",
     "🖨️ A4 Form Print",
@@ -1017,7 +940,7 @@ st.markdown(
     """
     <div class="main-header">
         <h2>🏫 වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය</h2>
-        <p style="margin:0;">ගුරු තොරතුරු කළමනාකරණ පද්ධතිය (Teachers Records → Census_No School Total)</p>
+        <p style="margin:0;">ගුරු තොරතුරු කළමනාකරණ පද්ධතිය</p>
     </div>
     """,
     unsafe_allow_html=True,
@@ -1040,7 +963,7 @@ def hard_reset_entry_form():
 
 
 def render_entry_form():
-    st.subheader("📝 ගුරු තොරතුරු ඇතුළත් කිරීමේ පෝරමය")
+    st.subheader("📝 ගුරු තොරතුරු ඇතුළත් කිරීමේ පෝරමය (Empty Form)")
     nonce = st.session_state.get("entry_nonce", 0)
     lists_dict = st.session_state["lists_dict"]
     df_schools = st.session_state["df_schools"]
@@ -1069,8 +992,14 @@ def render_entry_form():
             teacher_name = st.text_input("ගුරුභවතාගේ සම්පූර්ණ නම *", value="", key=f"name_{nonce}")
             gender = st.selectbox("ස්ත්‍රී / පුරුෂ භාවය", options=GENDER_OPTIONS, index=0, key=f"gen_{nonce}")
             nic = st.text_input("ජාතික හැඳුනුම්පත් අංකය (NIC) *", value="", key=f"nic_{nonce}")
-            birth_date_txt = st.text_input("උපන් දිනය (YYYY-MM-DD) *", value="", key=f"bday_{nonce}")
-            auto_pension = calc_pension_date_from_birth_date(birth_date_txt)
+            birth_date_val = st.date_input(
+                "උපන් දිනය (Calendar) *",
+                value=None,
+                min_value=date(1950, 1, 1),
+                max_value=date.today(),
+                key=f"bday_{nonce}",
+            )
+            auto_pension = calc_pension_date_from_birth_date(birth_date_val)
             st.markdown(
                 f'<div class="pension-box">🗓️ විශ්‍රාම යන දිනය (60): {auto_pension or "නැත"}</div>',
                 unsafe_allow_html=True,
@@ -1083,14 +1012,26 @@ def render_entry_form():
             transfer_req = st.selectbox("මාරුවීම් ඉල්ලුම්", options=transfer_opts, index=0, key=f"tr_{nonce}")
 
         with c3:
-            first_date_txt = st.text_input("මුල් පත්වීම් දිනය (YYYY-MM-DD)", value="", key=f"fdate_{nonce}")
+            first_date_val = st.date_input(
+                "මුල් පත්වීම් දිනය (Calendar)",
+                value=None,
+                min_value=date(1970, 1, 1),
+                max_value=date.today(),
+                key=f"fdate_{nonce}",
+            )
             st.markdown(
-                f'<div class="duration-box">⏳ කලාපයේ / මුළු සේවා කාලය: {calc_duration(first_date_txt) or "නැත"}</div>',
+                f'<div class="duration-box">⏳ කලාපයේ / මුළු සේවා කාලය: {calc_duration(first_date_val) or "නැත"}</div>',
                 unsafe_allow_html=True,
             )
-            sch_date_txt = st.text_input("පාසලට පැමිණි දිනය (YYYY-MM-DD)", value="", key=f"sdate_{nonce}")
+            sch_date_val = st.date_input(
+                "පාසලට පැමිණි දිනය (Calendar)",
+                value=None,
+                min_value=date(1970, 1, 1),
+                max_value=date.today(),
+                key=f"sdate_{nonce}",
+            )
             st.markdown(
-                f'<div class="duration-box">⏳ පාසලේ සේවා කාලය: {calc_duration(sch_date_txt) or "නැත"}</div>',
+                f'<div class="duration-box">⏳ පාසලේ සේවා කාලය: {calc_duration(sch_date_val) or "නැත"}</div>',
                 unsafe_allow_html=True,
             )
 
@@ -1115,14 +1056,16 @@ def render_entry_form():
         st.rerun()
 
     if submitted:
-        b_parsed = parse_date_safe(birth_date_txt)
+        b_parsed = parse_date_safe(birth_date_val)
         clean_school = normalize_school_label(school)
         clean_census = resolve_census_no_for_school(clean_school, manual_cen, df_schools, df_teachers)
         if not teacher_name.strip() or clean_school == "නැත" or division == "නැත" or app_subject == "නැත" or not b_parsed:
-            st.warning("⚠️ කරුණාකර කොට්ඨාසය, පාසල, ගුරුභවතාගේ නම, පත්වීම් විෂය සහ වලංගු උපන් දිනය (YYYY-MM-DD) ඇතුළත් කරන්න.")
+            st.warning("⚠️ කරුණාකර කොට්ඨාසය, පාසල, ගුරුභවතාගේ නම, පත්වීම් විෂය සහ උපන් දිනය ඇතුළත් කරන්න.")
         else:
             b_str = b_parsed.strftime("%Y-%m-%d")
             pension_str = calc_pension_date_from_birth_date(b_parsed)
+            f_str = first_date_val.strftime("%Y-%m-%d") if first_date_val else "නැත"
+            s_str = sch_date_val.strftime("%Y-%m-%d") if sch_date_val else "නැත"
             row_dict = {
                 "Timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "Division": division,
@@ -1136,10 +1079,10 @@ def render_entry_form():
                 "Phone": phone.strip() or "නැත",
                 "Address": address.strip() or "නැත",
                 "Qualification": qualification,
-                "First_Appointment_Date": format_date_input_text(first_date_txt),
-                "Total_Service_Duration": calc_duration(first_date_txt) or "නැත",
-                "Present_School_Date": format_date_input_text(sch_date_txt),
-                "School_Service_Duration": calc_duration(sch_date_txt) or "නැත",
+                "First_Appointment_Date": f_str,
+                "Total_Service_Duration": calc_duration(first_date_val) or "නැත",
+                "Present_School_Date": s_str,
+                "School_Service_Duration": calc_duration(sch_date_val) or "නැත",
                 "Appointment_Subject": app_subject,
                 "Appointment_Subject_Other": app_sub_other.strip() or "නැත",
                 "Other_Subject_1": os1,
@@ -1179,10 +1122,7 @@ def render_list_editor():
         sh = get_sheet()
         ws_t = ensure_ws(sh, TEACHERS_WS_NAME, TEACHER_COLS, rows=1500)
         sheet_hdrs = [str(h).strip() for h in ws_t.row_values(1)] or TEACHER_COLS
-        rows_out = [
-            [str(r.get(h, "")).strip() for h in sheet_hdrs]
-            for _, r in enriched_edit.iterrows()
-        ]
+        rows_out = [[str(r.get(h, "")).strip() for h in sheet_hdrs] for _, r in enriched_edit.iterrows()]
         ws_t.clear()
         ws_t.update("A1", [sheet_hdrs] + rows_out, value_input_option="USER_ENTERED")
         st.session_state["df_teachers"] = enriched_edit
@@ -1251,8 +1191,11 @@ def render_print_a4_page():
     components.html(a4_html_sidebar, height=840, scrolling=True)
 
 
-if nav == "🔍 සෙවීම (Search & Pension Year Range)":
-    st.subheader("🔍 Pension Year Range / Date Search (From Birth Date)")
+if nav == "📝 ඇතුළත් කිරීම":
+    render_entry_form()
+
+elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
+    st.subheader("🔍 Search & Pension Year Range (From Birth Date)")
     df_teachers = st.session_state["df_teachers"]
     lists_dict = st.session_state["lists_dict"]
 
@@ -1293,9 +1236,9 @@ if nav == "🔍 සෙවීම (Search & Pension Year Range)":
             with y3:
                 f_yr_to = st.number_input("Pension Year දක්වා", min_value=1990, max_value=2100, value=int(sf["year_to"]), step=1)
             with y4:
-                f_ret_from = st.date_input("Pension Date සිට", value=sf["ret_from"], min_value=date(1990, 1, 1), max_value=date(2100, 12, 31))
+                f_ret_from = st.date_input("Pension Date සිට (Calendar)", value=sf["ret_from"], min_value=date(1990, 1, 1), max_value=date(2100, 12, 31))
             with y5:
-                f_ret_to = st.date_input("Pension Date දක්වා", value=sf["ret_to"], min_value=date(1990, 1, 1), max_value=date(2100, 12, 31))
+                f_ret_to = st.date_input("Pension Date දක්වා (Calendar)", value=sf["ret_to"], min_value=date(1990, 1, 1), max_value=date(2100, 12, 31))
 
             b1, b2 = st.columns([2, 1])
             with b1:
@@ -1320,21 +1263,28 @@ if nav == "🔍 සෙවීම (Search & Pension Year Range)":
             sf = st.session_state["search_filters"]
 
         res_df = clean_df.copy()
+        filter_parts = []
         if sf["divs"]:
             res_df = res_df[res_df["Division"].astype(str).str.strip().isin(set(sf["divs"]))]
+            filter_parts.append(f"Div={','.join(sf['divs'])}")
         if sf["schools"]:
             selected_keys = {school_name_fallback_key(x) for x in sf["schools"] if school_name_fallback_key(x)}
             res_df = res_df[res_df["School"].apply(lambda x: school_name_fallback_key(x) in selected_keys)]
+            filter_parts.append(f"Schools={len(sf['schools'])}")
         if sf["subjs"]:
             q_norms = {normalize_subject_text(x) for x in sf["subjs"]}
             q_canons = {canonical_subject_label(x) for x in sf["subjs"]}
             res_df = res_df[res_df["Appointment_Subject"].apply(lambda v: normalize_subject_text(v) in q_norms or canonical_subject_label(v) in q_canons)]
+            filter_parts.append(f"Subj={','.join(sf['subjs'])}")
         if sf["genders"]:
             res_df = res_df[res_df["Gender"].astype(str).str.strip().isin(set(sf["genders"]))]
+            filter_parts.append(f"Gender={','.join(sf['genders'])}")
         if sf["nic"]:
             res_df = res_df[res_df["NIC"].apply(normalize_nic).str.contains(normalize_nic(sf["nic"]), na=False, regex=False)]
+            filter_parts.append(f"NIC={sf['nic']}")
         if sf["name"]:
             res_df = res_df[res_df["Teacher_Name"].str.contains(sf["name"], case=False, na=False, regex=False)]
+            filter_parts.append(f"Name={sf['name']}")
 
         if sf["use_year_range"]:
             yr_min = min(int(sf["year_from"]), int(sf["year_to"]))
@@ -1343,6 +1293,7 @@ if nav == "🔍 සෙවීම (Search & Pension Year Range)":
                 d_p = parse_date_safe(row.get("DOB", "")) or parse_date_safe(calc_pension_date_from_birth_date(row.get("Birth_Date", "")))
                 return d_p is not None and yr_min <= d_p.year <= yr_max
             res_df = res_df[res_df.apply(_in_yr_range, axis=1)]
+            filter_parts.append(f"PensionYr={yr_min}-{yr_max}")
 
         ret_from_d = parse_date_safe(sf.get("ret_from"))
         ret_to_d = parse_date_safe(sf.get("ret_to"))
@@ -1357,24 +1308,44 @@ if nav == "🔍 සෙවීම (Search & Pension Year Range)":
                     return False
                 return True
             res_df = res_df[res_df.apply(_in_date_range, axis=1)]
+            filter_parts.append(f"PensionDate={ret_from_d or ''}..{ret_to_d or ''}")
 
-        st.dataframe(res_df[display_cols].rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True, height=420)
-        render_grouped_school_view(res_df, title="🏫 පාසල් අනුව Search ප්‍රතිඵල (Census_No අනුව)")
-        school_total = count_schools_from_teachers_census(res_df)
+        search_teacher_cnt = len(res_df)
+        search_school_cnt = count_schools_from_teachers_census(res_df)
+
+        k1, k2 = st.columns(2)
+        k1.metric("🔍 Search Count — ගුරුවරු", search_teacher_cnt)
+        k2.metric("🏫 Search Count — පාසල් (Unique Census_No)", search_school_cnt)
+
         st.markdown(
-            f'<div class="total-banner">📊 මුළු ගුරුවරු ගණන: {len(res_df)} | 🏫 School Total (Census_No): {school_total}</div>',
+            f'<div class="total-banner">📊 Search Result Count: {search_teacher_cnt} ගුරුවරු | {search_school_cnt} පාසල් (Unique Census_No)</div>',
             unsafe_allow_html=True,
         )
-        st.download_button(
-            "📥 Download Excel (.xlsx - Teachers + Summary)",
-            data=build_excel_download(res_df),
-            file_name="Wellawaya_Teachers_Search.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
-        )
 
-elif nav == "📝 ඇතුළත් කිරීම":
-    render_entry_form()
+        st.dataframe(res_df[display_cols].rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True, height=420)
+
+        a4_search_html = build_search_results_a4_html(res_df, " | ".join(filter_parts))
+        p1, p2 = st.columns(2)
+        with p1:
+            components.html(
+                """
+                <button onclick="window.parent.print()" style="width:100%;padding:10px 14px;background:#1e3a8a;color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer;">
+                  🖨️ Print Search Results (A4)
+                </button>
+                """,
+                height=52,
+            )
+        with p2:
+            st.download_button(
+                "📥 Download Excel (.xlsx - Teachers + Summary)",
+                data=build_excel_download(res_df),
+                file_name="Wellawaya_Teachers_Search.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+            )
+
+        with st.expander("📄 A4 Print Preview (Search Results)", expanded=False):
+            components.html(a4_search_html, height=560, scrolling=True)
 
 elif nav == "📋 නාමලේඛනය":
     render_list_editor()
