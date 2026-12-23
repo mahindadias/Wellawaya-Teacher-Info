@@ -962,7 +962,6 @@ st.session_state.setdefault("search_filters", {
     "ret_to": None,
 })
 
-# Search tab එකෙන් Edit button එක එබුවාම Navigation එක ඇතුළත් කිරීමේ Form එකට ගෙනයාම
 if st.session_state.get("pending_nav") in NAV_OPTIONS:
     st.session_state["nav"] = st.session_state["pending_nav"]
     st.session_state["pending_nav"] = None
@@ -1370,7 +1369,7 @@ def render_entry_form():
 
 @st.fragment
 def render_list_editor():
-    st.subheader("📋 සියලුම ගුරු තොරතුරු (Side Dropdown Edit + Summary Update)")
+    st.subheader("📋 සියලුම ගුරු තොරතුරු (Table Edit + Summary Update)")
     df_teachers = st.session_state["df_teachers"]
     df_schools = st.session_state["df_schools"]
     lists_dict = st.session_state["lists_dict"]
@@ -1387,129 +1386,25 @@ def render_list_editor():
     transfer_opts = ["නැත"] + [t for t in dict.fromkeys(lists_dict.get("Transfer_Types", [])) if t and t != "නැත"]
     subject_opts = ensure_none_first_subjects(lists_dict.get("Subjects", []))
 
-    col_table, col_side = st.columns([2.3, 1])
-
-    with col_table:
-        edit_df = df_teachers[display_cols].copy()
-        edited = st.data_editor(
-            edit_df.rename(columns=COL_LABELS_SI),
-            use_container_width=True,
-            num_rows="dynamic",
-            hide_index=True,
-            key="teachers_editor",
-            column_config={
-                COL_LABELS_SI["Division"]: st.column_config.SelectboxColumn(options=div_opts),
-                COL_LABELS_SI["School"]: st.column_config.SelectboxColumn(options=school_opts),
-                COL_LABELS_SI["Gender"]: st.column_config.SelectboxColumn(options=GENDER_OPTIONS),
-                COL_LABELS_SI["Qualification"]: st.column_config.SelectboxColumn(options=qual_opts),
-                COL_LABELS_SI["Transfer_Request"]: st.column_config.SelectboxColumn(options=transfer_opts),
-                COL_LABELS_SI["Appointment_Subject"]: st.column_config.SelectboxColumn(options=subject_opts),
-                COL_LABELS_SI["Other_Subject_1"]: st.column_config.SelectboxColumn(options=subject_opts),
-                COL_LABELS_SI["Other_Subject_2"]: st.column_config.SelectboxColumn(options=subject_opts),
-                COL_LABELS_SI["Other_Subject_3"]: st.column_config.SelectboxColumn(options=subject_opts),
-            },
-        )
-
-    with col_side:
-        st.markdown("### ✏️ Side Record Editor (Dropdown)")
-        labels = [
-            f"{i + 1}. {r.get('Teacher_Name', '')} ({normalize_school_label(r.get('School', ''))})"
-            for i, r in df_teachers.iterrows()
-        ]
-        sel_idx = st.selectbox(
-            "ගුරුභවතා තෝරන්න",
-            options=list(range(len(labels))),
-            format_func=lambda idx: labels[idx],
-            key="side_edit_idx",
-        )
-        cur_row = df_teachers.iloc[sel_idx]
-
-        cur_div = str(cur_row.get("Division", "නැත")).strip()
-        div_opts_sel = [cur_div] + div_opts if cur_div not in div_opts else div_opts
-
-        cur_sch = normalize_school_label(cur_row.get("School", "නැත"))
-        school_opts_sel = [cur_sch] + school_opts if cur_sch not in school_opts else school_opts
-
-        cur_gen = str(cur_row.get("Gender", "නැත")).strip()
-        gen_opts_sel = [cur_gen] + GENDER_OPTIONS if cur_gen not in GENDER_OPTIONS else GENDER_OPTIONS
-
-        cur_qual = str(cur_row.get("Qualification", "නැත")).strip()
-        qual_opts_sel = [cur_qual] + qual_opts if cur_qual not in qual_opts else qual_opts
-
-        cur_tr = str(cur_row.get("Transfer_Request", "නැත")).strip()
-        tr_opts_sel = [cur_tr] + transfer_opts if cur_tr not in transfer_opts else transfer_opts
-
-        cur_sub = str(cur_row.get("Appointment_Subject", "නැත")).strip()
-        sub_opts_sel = [cur_sub] + subject_opts if cur_sub not in subject_opts else subject_opts
-
-        s_div = st.selectbox("කොට්ඨාසය", options=div_opts_sel, index=div_opts_sel.index(cur_div), key=f"s_div_{sel_idx}")
-        s_sch = st.selectbox("පාසලේ නම", options=school_opts_sel, index=school_opts_sel.index(cur_sch), key=f"s_sch_{sel_idx}")
-        s_cen = resolve_census_no_for_school(s_sch, cur_row.get("Census_No", ""), df_schools, df_teachers)
-        st.caption(f"Auto Census_No: **{s_cen}**")
-        s_name = st.text_input("ගුරුභවතාගේ නම", value=str(cur_row.get("Teacher_Name", "")), key=f"s_name_{sel_idx}")
-        s_gen = st.selectbox("ස්ත්‍රී/පුරුෂ", options=gen_opts_sel, index=gen_opts_sel.index(cur_gen), key=f"s_gen_{sel_idx}")
-        s_nic = st.text_input("ජා.හැ. අංකය", value=str(cur_row.get("NIC", "")), key=f"s_nic_{sel_idx}")
-        s_bday = st.date_input(
-            "උපන් දිනය",
-            value=parse_date_safe(cur_row.get("Birth_Date", "")),
-            min_value=date(1950, 1, 1),
-            max_value=date.today(),
-            key=f"s_bday_{sel_idx}",
-        )
-        st.caption(f"Auto Pension (60): **{calc_pension_date_from_birth_date(s_bday) or 'නැත'}**")
-        s_phone = st.text_input("දුරකථන", value=str(cur_row.get("Phone", "")), key=f"s_phone_{sel_idx}")
-        s_addr = st.text_input("ලිපිනය", value=str(cur_row.get("Address", "")), key=f"s_addr_{sel_idx}")
-        s_qual = st.selectbox("සුදුසුකම", options=qual_opts_sel, index=qual_opts_sel.index(cur_qual), key=f"s_qual_{sel_idx}")
-        s_tr = st.selectbox("මාරුවීම්", options=tr_opts_sel, index=tr_opts_sel.index(cur_tr), key=f"s_tr_{sel_idx}")
-        s_fdate = st.date_input(
-            "මුල් පත්වීම් දිනය",
-            value=parse_date_safe(cur_row.get("First_Appointment_Date", "")),
-            min_value=date(1970, 1, 1),
-            max_value=date.today(),
-            key=f"s_fdate_{sel_idx}",
-        )
-        st.caption(f"කලාපයේ සේවා කාලය: **{calc_duration(s_fdate) or 'නැත'}**")
-        s_sdate = st.date_input(
-            "පාසලට පැමිණි දිනය",
-            value=parse_date_safe(cur_row.get("Present_School_Date", "")),
-            min_value=date(1970, 1, 1),
-            max_value=date.today(),
-            key=f"s_sdate_{sel_idx}",
-        )
-        st.caption(f"පාසලේ සේවා කාලය: **{calc_duration(s_sdate) or 'නැත'}**")
-        s_sub = st.selectbox("පත්වීම් විෂය", options=sub_opts_sel, index=sub_opts_sel.index(cur_sub), key=f"s_sub_{sel_idx}")
-        if is_other_subject_selected(s_sub):
-            s_sub_other = st.text_input(
-                "වෙනත් ගුරු විස්තරය",
-                value=str(cur_row.get("Appointment_Subject_Other", "")),
-                key=f"s_subo_{sel_idx}",
-            )
-        else:
-            s_sub_other = "නැත"
-        s_odet = st.text_area("වෙනත් විස්තර", value=str(cur_row.get("Other_Details", "")), key=f"s_odet_{sel_idx}")
-
-        if st.button("✅ Apply Side Edit to Sheet", type="primary", use_container_width=True):
-            updated_df = df_teachers.copy()
-            updated_df.at[sel_idx, "Division"] = s_div
-            updated_df.at[sel_idx, "School"] = normalize_school_label(s_sch)
-            updated_df.at[sel_idx, "Census_No"] = s_cen
-            updated_df.at[sel_idx, "Teacher_Name"] = s_name.strip()
-            updated_df.at[sel_idx, "Gender"] = s_gen
-            updated_df.at[sel_idx, "NIC"] = normalize_nic(s_nic) or "නැත"
-            updated_df.at[sel_idx, "Birth_Date"] = s_bday.strftime("%Y-%m-%d") if s_bday else ""
-            updated_df.at[sel_idx, "First_Appointment_Date"] = s_fdate.strftime("%Y-%m-%d") if s_fdate else "නැත"
-            updated_df.at[sel_idx, "Present_School_Date"] = s_sdate.strftime("%Y-%m-%d") if s_sdate else "නැත"
-            updated_df.at[sel_idx, "Qualification"] = s_qual
-            updated_df.at[sel_idx, "Transfer_Request"] = s_tr
-            updated_df.at[sel_idx, "Phone"] = s_phone.strip() or "නැත"
-            updated_df.at[sel_idx, "Address"] = s_addr.strip() or "නැත"
-            updated_df.at[sel_idx, "Appointment_Subject"] = s_sub
-            updated_df.at[sel_idx, "Appointment_Subject_Other"] = str(s_sub_other).strip() or "නැත"
-            updated_df.at[sel_idx, "Other_Details"] = s_odet.strip() or "නැත"
-            updated_df.at[sel_idx, "Timestamp"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            write_teachers_sheet_ordered(updated_df)
-            st.success("✅ Side edit save වුණා & Summary update වුණා!")
-            st.rerun()
+    edit_df = df_teachers[display_cols].copy()
+    edited = st.data_editor(
+        edit_df.rename(columns=COL_LABELS_SI),
+        use_container_width=True,
+        num_rows="dynamic",
+        hide_index=True,
+        key="teachers_editor",
+        column_config={
+            COL_LABELS_SI["Division"]: st.column_config.SelectboxColumn(options=div_opts),
+            COL_LABELS_SI["School"]: st.column_config.SelectboxColumn(options=school_opts),
+            COL_LABELS_SI["Gender"]: st.column_config.SelectboxColumn(options=GENDER_OPTIONS),
+            COL_LABELS_SI["Qualification"]: st.column_config.SelectboxColumn(options=qual_opts),
+            COL_LABELS_SI["Transfer_Request"]: st.column_config.SelectboxColumn(options=transfer_opts),
+            COL_LABELS_SI["Appointment_Subject"]: st.column_config.SelectboxColumn(options=subject_opts),
+            COL_LABELS_SI["Other_Subject_1"]: st.column_config.SelectboxColumn(options=subject_opts),
+            COL_LABELS_SI["Other_Subject_2"]: st.column_config.SelectboxColumn(options=subject_opts),
+            COL_LABELS_SI["Other_Subject_3"]: st.column_config.SelectboxColumn(options=subject_opts),
+        },
+    )
 
     if st.button("💾 Save Table Changes to Google Sheet", type="primary", use_container_width=True):
         inv_map = {v: k for k, v in COL_LABELS_SI.items()}
@@ -1715,7 +1610,6 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
 
         st.dataframe(res_df[display_cols].rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True, height=380)
 
-        # Search Result එකෙන් Record එක තෝරා කෙළින්ම ඇතුළත් කිරීමේ Form (Edit Mode) එකට යැවීම
         if not res_df.empty:
             res_records = res_df.to_dict("records")
             rec_labels = [
