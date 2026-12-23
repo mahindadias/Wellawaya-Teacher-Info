@@ -96,6 +96,7 @@ SHEET_NAME = "Wellawaya_Teacher_Info"
 TEACHERS_WS_NAME = "Teachers"
 SUMMARY_WS_NAME = "Summary"
 
+# Other_Details (වෙනත් විස්තර) Sheet එකේ අවසානයටම / පහළටම ගෙනැවිත් ඇත
 TEACHER_COLS = [
     "Timestamp",
     "Division",
@@ -140,7 +141,7 @@ COL_LABELS_SI = {
     "Present_School_Date": "පාසලට පැමිණි දිනය",
     "School_Service_Duration": "පාසලේ සේවා කාලය",
     "Appointment_Subject": "පත්වීම් විෂය",
-    "Appointment_Subject_Other": "වෙනත් හේතුව",
+    "Appointment_Subject_Other": "වෙනත් ගුරු විස්තරය",
     "Other_Subject_1": "වෙනත් විෂය 1",
     "Other_Subject_2": "වෙනත් විෂය 2",
     "Other_Subject_3": "වෙනත් විෂය 3",
@@ -294,6 +295,7 @@ SUBJECT_ORDER_LIST = [
     "විශේෂ අධ්‍යාපන ගුරුවරුන්",
     "වැඩබලන විදුහල්පති",
     "වෙනත් ගුරුවරුන්",
+    "වෙනත්",
     "සහකාර විදුහල්පති",
     "*නියෝජ්‍ය විදුහල්පති",
     "*විදුහල්පති",
@@ -338,6 +340,13 @@ DEFAULT_LISTS = {
 }
 
 GENDER_OPTIONS = ["නැත", "ස්ත්‍රී", "පුරුෂ"]
+
+OTHER_SUBJECT_TRIGGERS = {"වෙනත්", "වෙනත් ගුරුවරුන්", "වෙනත් ගුරු"}
+
+
+def is_other_subject_selected(subj: str) -> bool:
+    s = re.sub(r"\s+", " ", str(subj or "").strip())
+    return s in OTHER_SUBJECT_TRIGGERS or ("වෙනත්" in s and ("ගුරු" in s or s == "වෙනත්"))
 
 
 def normalize_subject_text(val: str) -> str:
@@ -672,6 +681,18 @@ def sync_summary_sheet(df_teachers: pd.DataFrame, sh=None) -> pd.DataFrame:
     return summary_df
 
 
+def write_teachers_sheet_ordered(df_teachers: pd.DataFrame, sh=None):
+    target_sh = sh or get_sheet()
+    ws_t = ensure_ws(target_sh, TEACHERS_WS_NAME, TEACHER_COLS, rows=1500)
+    enriched, _ = enrich_teachers_df(df_teachers, st.session_state.get("df_schools"))
+    rows_out = [[str(r.get(c, "")).strip() for c in TEACHER_COLS] for _, r in enriched.iterrows()]
+    ws_t.clear()
+    ws_t.update("A1", [TEACHER_COLS] + rows_out, value_input_option="USER_ENTERED")
+    st.session_state["df_teachers"] = enriched
+    sync_summary_sheet(enriched, sh=target_sh)
+    return enriched
+
+
 def load_sheet_data(auto_sync_dob: bool = True, force_sync: bool = False):
     sh = get_sheet()
     ws_s = ensure_ws(sh, "Schools", ["Division", "School", "Census_No"], rows=300)
@@ -704,10 +725,15 @@ def load_sheet_data(auto_sync_dob: bool = True, force_sync: bool = False):
             if any(str(x).strip() for x in r)
         ]
         if non_empty_rows:
-            df_t, changed = enrich_teachers_df(pd.DataFrame(non_empty_rows, columns=raw_hdrs), df_s)
-            if auto_sync_dob and (changed or force_sync):
-                sync_pension_column_to_sheet(ws_t, df_t)
-                sync_summary_sheet(df_t, sh=sh)
+            df_raw = pd.DataFrame(non_empty_rows, columns=raw_hdrs)
+            df_t, changed = enrich_teachers_df(df_raw, df_s)
+            headers_mismatch = raw_hdrs != TEACHER_COLS
+            if auto_sync_dob and (changed or force_sync or headers_mismatch):
+                if headers_mismatch:
+                    write_teachers_sheet_ordered(df_t, sh=sh)
+                else:
+                    sync_pension_column_to_sheet(ws_t, df_t)
+                    sync_summary_sheet(df_t, sh=sh)
         else:
             df_t = pd.DataFrame(columns=TEACHER_COLS)
     else:
@@ -742,7 +768,12 @@ def append_teacher_row(row_dict: dict):
     enriched, _ = enrich_teachers_df(pd.DataFrame([row_copy]), st.session_state.get("df_schools"))
     row_map = {c: str(enriched.iloc[0].get(c, "")).strip() for c in TEACHER_COLS}
     sheet_hdrs = [str(h).strip() for h in ws_t.row_values(1)]
-    ordered = [row_map.get(h, "") for h in sheet_hdrs] if sheet_hdrs else [row_map.get(c, "") for c in TEACHER_COLS]
+    if sheet_hdrs != TEACHER_COLS:
+        cur_df = st.session_state.get("df_teachers", pd.DataFrame(columns=TEACHER_COLS))
+        updated_df = pd.concat([cur_df, pd.DataFrame([row_map], columns=TEACHER_COLS)], ignore_index=True)
+        write_teachers_sheet_ordered(updated_df, sh=sh)
+        return
+    ordered = [row_map.get(c, "") for c in TEACHER_COLS]
     ws_t.append_row(ordered, value_input_option="USER_ENTERED")
     cur_df = st.session_state.get("df_teachers", pd.DataFrame(columns=TEACHER_COLS))
     updated_df = pd.concat([cur_df, pd.DataFrame([row_map], columns=TEACHER_COLS)], ignore_index=True)
@@ -876,6 +907,7 @@ def build_blank_a4_form_html(divisions: list[str], qualifications: list[str], tr
     <tr><td class="lbl">මුල් පත්වීම් දිනය</td><td><div class="line"></div></td></tr>
     <tr><td class="lbl">පාසලට පැමිණි දිනය</td><td><div class="line"></div></td></tr>
     <tr><td class="lbl">පත්වීම් විෂය *</td><td><div class="line"></div></td></tr>
+    <tr><td class="lbl">වෙනත් ගුරු විස්තරය</td><td><div class="line"></div></td></tr>
     <tr><td class="lbl">වෙනත් විස්තර</td><td><div class="line"></div></td></tr>
   </table>
 </body>
@@ -895,7 +927,7 @@ if "loaded" not in st.session_state:
 
 NAV_OPTIONS = [
     "📝 ඇතුළත් කිරීම",
-    "🔍 සෙවීම (Search & Pension Year Range)",
+    "🔍 සෙවීම (Search, Edit & Delete)",
     "📋 නාමලේඛනය",
     "📊 Summary Sheet",
     "🖨️ A4 Form Print",
@@ -1049,12 +1081,20 @@ def render_entry_form():
     c4, c5 = st.columns(2)
     with c4:
         app_subject = st.selectbox("පත්වීම් විෂය *", options=subject_opts, index=0, key=f"sub_{nonce}")
-        app_sub_other = st.text_input("වෙනත් ගුරුවරුන් හේතුව", value="", key=f"subo_{nonce}")
+        if is_other_subject_selected(app_subject):
+            app_sub_other = st.text_input(
+                "වෙනත් ගුරු විස්තරය (පත්වීම් විෂය 'වෙනත්' තේරූ හේතුව) *",
+                value="",
+                key=f"subo_{nonce}",
+            )
+        else:
+            app_sub_other = "නැත"
     with c5:
         os1 = st.selectbox("වෙනත් විෂය 1", options=subject_opts, index=0, key=f"os1_{nonce}")
         os2 = st.selectbox("වෙනත් විෂය 2", options=subject_opts, index=0, key=f"os2_{nonce}")
         os3 = st.selectbox("වෙනත් විෂය 3", options=subject_opts, index=0, key=f"os3_{nonce}")
-        other_details = st.text_input("වෙනත් විස්තර", value="", key=f"odet_{nonce}")
+
+    other_details = st.text_area("වෙනත් විස්තර (Sheet එකේ පහළටම Save වේ)", value="", key=f"odet_{nonce}")
 
     col_save, col_clear = st.columns([3, 1])
     with col_save:
@@ -1072,6 +1112,8 @@ def render_entry_form():
         clean_census = resolve_census_no_for_school(clean_school, auto_census, df_schools, df_teachers)
         if not teacher_name.strip() or clean_school == "නැත" or division == "නැත" or app_subject == "නැත" or not b_parsed:
             st.warning("⚠️ කරුණාකර කොට්ඨාසය, පාසල, ගුරුභවතාගේ නම, පත්වීම් විෂය සහ උපන් දිනය ඇතුළත් කරන්න.")
+        elif is_other_subject_selected(app_subject) and not str(app_sub_other).strip():
+            st.warning("⚠️ පත්වීම් විෂය 'වෙනත්' තේරූ නිසා 'වෙනත් ගුරු විස්තරය' ඇතුළත් කරන්න.")
         else:
             b_str = b_parsed.strftime("%Y-%m-%d")
             pension_str = calc_pension_date_from_birth_date(b_parsed)
@@ -1095,7 +1137,7 @@ def render_entry_form():
                 "Present_School_Date": s_str,
                 "School_Service_Duration": calc_duration(sch_date_val) or "නැත",
                 "Appointment_Subject": app_subject,
-                "Appointment_Subject_Other": app_sub_other.strip() or "නැත",
+                "Appointment_Subject_Other": str(app_sub_other).strip() or "නැත",
                 "Other_Subject_1": os1,
                 "Other_Subject_2": os2,
                 "Other_Subject_3": os3,
@@ -1218,6 +1260,15 @@ def render_list_editor():
         )
         st.caption(f"පාසලේ සේවා කාලය: **{calc_duration(s_sdate) or 'නැත'}**")
         s_sub = st.selectbox("පත්වීම් විෂය", options=sub_opts_sel, index=sub_opts_sel.index(cur_sub), key=f"s_sub_{sel_idx}")
+        if is_other_subject_selected(s_sub):
+            s_sub_other = st.text_input(
+                "වෙනත් ගුරු විස්තරය",
+                value=str(cur_row.get("Appointment_Subject_Other", "")),
+                key=f"s_subo_{sel_idx}",
+            )
+        else:
+            s_sub_other = "නැත"
+        s_odet = st.text_area("වෙනත් විස්තර", value=str(cur_row.get("Other_Details", "")), key=f"s_odet_{sel_idx}")
 
         if st.button("✅ Apply Side Edit to Sheet", type="primary", use_container_width=True):
             updated_df = df_teachers.copy()
@@ -1235,17 +1286,11 @@ def render_list_editor():
             updated_df.at[sel_idx, "Phone"] = s_phone.strip() or "නැත"
             updated_df.at[sel_idx, "Address"] = s_addr.strip() or "නැත"
             updated_df.at[sel_idx, "Appointment_Subject"] = s_sub
+            updated_df.at[sel_idx, "Appointment_Subject_Other"] = str(s_sub_other).strip() or "නැත"
+            updated_df.at[sel_idx, "Other_Details"] = s_odet.strip() or "නැත"
             updated_df.at[sel_idx, "Timestamp"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-            enriched_side, _ = enrich_teachers_df(updated_df, df_schools)
-            sh = get_sheet()
-            ws_t = ensure_ws(sh, TEACHERS_WS_NAME, TEACHER_COLS, rows=1500)
-            sheet_hdrs = [str(h).strip() for h in ws_t.row_values(1)] or TEACHER_COLS
-            rows_out = [[str(r.get(h, "")).strip() for h in sheet_hdrs] for _, r in enriched_side.iterrows()]
-            ws_t.clear()
-            ws_t.update("A1", [sheet_hdrs] + rows_out, value_input_option="USER_ENTERED")
-            st.session_state["df_teachers"] = enriched_side
-            sync_summary_sheet(enriched_side, sh=sh)
+            write_teachers_sheet_ordered(updated_df)
             st.success("✅ Side edit save වුණා & Summary update වුණා!")
             st.rerun()
 
@@ -1253,16 +1298,7 @@ def render_list_editor():
         inv_map = {v: k for k, v in COL_LABELS_SI.items()}
         raw_edited = edited.rename(columns=inv_map)
         raw_edited["Timestamp"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        enriched_edit, _ = enrich_teachers_df(raw_edited, df_schools)
-
-        sh = get_sheet()
-        ws_t = ensure_ws(sh, TEACHERS_WS_NAME, TEACHER_COLS, rows=1500)
-        sheet_hdrs = [str(h).strip() for h in ws_t.row_values(1)] or TEACHER_COLS
-        rows_out = [[str(r.get(h, "")).strip() for h in sheet_hdrs] for _, r in enriched_edit.iterrows()]
-        ws_t.clear()
-        ws_t.update("A1", [sheet_hdrs] + rows_out, value_input_option="USER_ENTERED")
-        st.session_state["df_teachers"] = enriched_edit
-        sync_summary_sheet(enriched_edit, sh=sh)
+        write_teachers_sheet_ordered(raw_edited)
         st.success("✅ Teachers & Summary sheet යාවත්කාලීන කළා!")
 
     st.download_button(
@@ -1324,28 +1360,31 @@ def render_print_a4_page():
             use_container_width=True,
         )
     st.markdown("</div>", unsafe_allow_html=True)
-    components.html(a4_html_sidebar, height=840, scrolling=True)
+    components.html(a4_html_sidebar, height=880, scrolling=True)
 
 
 if nav == "📝 ඇතුළත් කිරීම":
     render_entry_form()
 
-elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
-    st.subheader("🔍 Search & Pension Year Range (From Birth Date)")
+elif nav == "🔍 සෙවීම (Search, Edit & Delete)":
+    st.subheader("🔍 Search, Edit & Delete Teacher Records")
     df_teachers = st.session_state["df_teachers"]
+    df_schools = st.session_state["df_schools"]
     lists_dict = st.session_state["lists_dict"]
 
     if df_teachers.empty:
         st.info("Google Sheet එකේ දත්ත නැත.")
     else:
-        clean_df, _ = deduplicate_teachers_df(df_teachers)
+        base_df = df_teachers.copy().reset_index(drop=True)
+        base_df["_orig_idx"] = base_df.index
+
         sf = st.session_state["search_filters"]
-        school_opts = [s for s in deduplicate_school_options(clean_df["School"].tolist()) if s != "නැත"]
-        raw_subs = [str(x).strip() for x in clean_df["Appointment_Subject"].unique() if str(x).strip()]
+        school_opts = [s for s in deduplicate_school_options(base_df["School"].tolist()) if s != "නැත"]
+        raw_subs = [str(x).strip() for x in base_df["Appointment_Subject"].unique() if str(x).strip()]
         subj_unique = ensure_none_first_subjects(
             list(dict.fromkeys(raw_subs + [canonical_subject_label(x) for x in raw_subs]))
         )
-        gender_unique = sorted([x for x in clean_df["Gender"].unique() if str(x).strip()])
+        gender_unique = sorted([x for x in base_df["Gender"].unique() if str(x).strip()])
 
         with st.form("search_form"):
             s1, s2, s3 = st.columns(3)
@@ -1398,7 +1437,7 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
             }
             sf = st.session_state["search_filters"]
 
-        res_df = clean_df.copy()
+        res_df = base_df.copy()
         filter_parts = []
         if sf["divs"]:
             res_df = res_df[res_df["Division"].astype(str).str.strip().isin(set(sf["divs"]))]
@@ -1458,7 +1497,138 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
             unsafe_allow_html=True,
         )
 
-        st.dataframe(res_df[display_cols].rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True, height=420)
+        st.dataframe(res_df[display_cols].rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True, height=340)
+
+        # Search Result එකෙන් Record එකක් තෝරා Edit හෝ Delete කිරීම
+        if not res_df.empty:
+            st.divider()
+            st.markdown("### ✏️ / 🗑️ Edit or Delete Selected Search Record")
+            res_records = res_df.to_dict("records")
+            rec_labels = [
+                f"#{int(r['_orig_idx']) + 1} — {r.get('Teacher_Name', '')} | NIC: {r.get('NIC', '')} | {normalize_school_label(r.get('School', ''))}"
+                for r in res_records
+            ]
+            chosen_pos = st.selectbox(
+                "Search ප්‍රතිඵලයෙන් Record එක තෝරන්න",
+                options=list(range(len(rec_labels))),
+                format_func=lambda i: rec_labels[i],
+                key="search_edit_sel",
+            )
+            chosen_rec = res_records[chosen_pos]
+            orig_row_idx = int(chosen_rec["_orig_idx"])
+
+            div_opts = ["නැත"] + [d for d in dict.fromkeys(lists_dict.get("Divisions", [])) if d and d != "නැත"]
+            school_opts_all = deduplicate_school_options(
+                (df_schools["School"].tolist() if not df_schools.empty else []) + base_df["School"].tolist()
+            )
+            qual_opts = ["නැත"] + [q for q in dict.fromkeys(lists_dict.get("Qualifications", [])) if q and q != "නැත"]
+            transfer_opts = ["නැත"] + [t for t in dict.fromkeys(lists_dict.get("Transfer_Types", [])) if t and t != "නැත"]
+            subject_opts = ensure_none_first_subjects(lists_dict.get("Subjects", []))
+
+            cur_div = str(chosen_rec.get("Division", "නැත")).strip()
+            div_opts_e = [cur_div] + div_opts if cur_div not in div_opts else div_opts
+            cur_sch = normalize_school_label(chosen_rec.get("School", "නැත"))
+            sch_opts_e = [cur_sch] + school_opts_all if cur_sch not in school_opts_all else school_opts_all
+            cur_gen = str(chosen_rec.get("Gender", "නැත")).strip()
+            gen_opts_e = [cur_gen] + GENDER_OPTIONS if cur_gen not in GENDER_OPTIONS else GENDER_OPTIONS
+            cur_qual = str(chosen_rec.get("Qualification", "නැත")).strip()
+            qual_opts_e = [cur_qual] + qual_opts if cur_qual not in qual_opts else qual_opts
+            cur_tr = str(chosen_rec.get("Transfer_Request", "නැත")).strip()
+            tr_opts_e = [cur_tr] + transfer_opts if cur_tr not in transfer_opts else transfer_opts
+            cur_sub = str(chosen_rec.get("Appointment_Subject", "නැත")).strip()
+            sub_opts_e = [cur_sub] + subject_opts if cur_sub not in subject_opts else subject_opts
+
+            e1, e2, e3 = st.columns(3)
+            with e1:
+                e_div = st.selectbox("කොට්ඨාසය", options=div_opts_e, index=div_opts_e.index(cur_div), key=f"e_div_{orig_row_idx}")
+                e_sch = st.selectbox("පාසලේ නම", options=sch_opts_e, index=sch_opts_e.index(cur_sch), key=f"e_sch_{orig_row_idx}")
+                e_cen = resolve_census_no_for_school(e_sch, chosen_rec.get("Census_No", ""), df_schools, base_df)
+                st.caption(f"Auto Census_No: **{e_cen}**")
+                e_name = st.text_input("ගුරුභවතාගේ නම", value=str(chosen_rec.get("Teacher_Name", "")), key=f"e_name_{orig_row_idx}")
+                e_gen = st.selectbox("ස්ත්‍රී/පුරුෂ", options=gen_opts_e, index=gen_opts_e.index(cur_gen), key=f"e_gen_{orig_row_idx}")
+                e_nic = st.text_input("ජා.හැ. අංකය", value=str(chosen_rec.get("NIC", "")), key=f"e_nic_{orig_row_idx}")
+
+            with e2:
+                e_bday = st.date_input(
+                    "උපන් දිනය",
+                    value=parse_date_safe(chosen_rec.get("Birth_Date", "")),
+                    min_value=date(1950, 1, 1),
+                    max_value=date.today(),
+                    key=f"e_bday_{orig_row_idx}",
+                )
+                st.caption(f"Auto Pension (60): **{calc_pension_date_from_birth_date(e_bday) or 'නැත'}**")
+                e_phone = st.text_input("දුරකථන", value=str(chosen_rec.get("Phone", "")), key=f"e_phone_{orig_row_idx}")
+                e_addr = st.text_input("ලිපිනය", value=str(chosen_rec.get("Address", "")), key=f"e_addr_{orig_row_idx}")
+                e_qual = st.selectbox("සුදුසුකම", options=qual_opts_e, index=qual_opts_e.index(cur_qual), key=f"e_qual_{orig_row_idx}")
+                e_tr = st.selectbox("මාරුවීම්", options=tr_opts_e, index=tr_opts_e.index(cur_tr), key=f"e_tr_{orig_row_idx}")
+
+            with e3:
+                e_fdate = st.date_input(
+                    "මුල් පත්වීම් දිනය",
+                    value=parse_date_safe(chosen_rec.get("First_Appointment_Date", "")),
+                    min_value=date(1970, 1, 1),
+                    max_value=date.today(),
+                    key=f"e_fdate_{orig_row_idx}",
+                )
+                st.caption(f"කලාපයේ සේවා කාලය: **{calc_duration(e_fdate) or 'නැත'}**")
+                e_sdate = st.date_input(
+                    "පාසලට පැමිණි දිනය",
+                    value=parse_date_safe(chosen_rec.get("Present_School_Date", "")),
+                    min_value=date(1970, 1, 1),
+                    max_value=date.today(),
+                    key=f"e_sdate_{orig_row_idx}",
+                )
+                st.caption(f"පාසලේ සේවා කාලය: **{calc_duration(e_sdate) or 'නැත'}**")
+                e_sub = st.selectbox("පත්වීම් විෂය", options=sub_opts_e, index=sub_opts_e.index(cur_sub), key=f"e_sub_{orig_row_idx}")
+                if is_other_subject_selected(e_sub):
+                    e_sub_other = st.text_input(
+                        "වෙනත් ගුරු විස්තරය",
+                        value=str(chosen_rec.get("Appointment_Subject_Other", "")),
+                        key=f"e_subo_{orig_row_idx}",
+                    )
+                else:
+                    e_sub_other = "නැත"
+
+            e_odet = st.text_area("වෙනත් විස්තර (Sheet එකේ පහළටම)", value=str(chosen_rec.get("Other_Details", "")), key=f"e_odet_{orig_row_idx}")
+
+            act1, act2 = st.columns([2, 1])
+            with act1:
+                if st.button("💾 Update Selected Record in Google Sheet", type="primary", use_container_width=True):
+                    if is_other_subject_selected(e_sub) and not str(e_sub_other).strip():
+                        st.warning("⚠️ පත්වීම් විෂය 'වෙනත්' තේරූ නිසා 'වෙනත් ගුරු විස්තරය' ඇතුළත් කරන්න.")
+                    else:
+                        upd_df = base_df.drop(columns=["_orig_idx"]).copy()
+                        upd_df.at[orig_row_idx, "Division"] = e_div
+                        upd_df.at[orig_row_idx, "School"] = normalize_school_label(e_sch)
+                        upd_df.at[orig_row_idx, "Census_No"] = e_cen
+                        upd_df.at[orig_row_idx, "Teacher_Name"] = e_name.strip()
+                        upd_df.at[orig_row_idx, "Gender"] = e_gen
+                        upd_df.at[orig_row_idx, "NIC"] = normalize_nic(e_nic) or "නැත"
+                        upd_df.at[orig_row_idx, "Birth_Date"] = e_bday.strftime("%Y-%m-%d") if e_bday else ""
+                        upd_df.at[orig_row_idx, "Phone"] = e_phone.strip() or "නැත"
+                        upd_df.at[orig_row_idx, "Address"] = e_addr.strip() or "නැත"
+                        upd_df.at[orig_row_idx, "Qualification"] = e_qual
+                        upd_df.at[orig_row_idx, "Transfer_Request"] = e_tr
+                        upd_df.at[orig_row_idx, "First_Appointment_Date"] = e_fdate.strftime("%Y-%m-%d") if e_fdate else "නැත"
+                        upd_df.at[orig_row_idx, "Present_School_Date"] = e_sdate.strftime("%Y-%m-%d") if e_sdate else "නැත"
+                        upd_df.at[orig_row_idx, "Appointment_Subject"] = e_sub
+                        upd_df.at[orig_row_idx, "Appointment_Subject_Other"] = str(e_sub_other).strip() or "නැත"
+                        upd_df.at[orig_row_idx, "Other_Details"] = e_odet.strip() or "නැත"
+                        upd_df.at[orig_row_idx, "Timestamp"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        write_teachers_sheet_ordered(upd_df)
+                        st.success("✅ Record එක Update වුණා & Summary update වුණා!")
+                        st.rerun()
+
+            with act2:
+                confirm_del = st.checkbox("Delete තහවුරු කරන්න", key=f"conf_del_{orig_row_idx}")
+                if st.button("🗑️ Delete Selected Record", use_container_width=True):
+                    if not confirm_del:
+                        st.warning("⚠️ Delete කිරීමට පෙර Checkbox එක tick කරන්න.")
+                    else:
+                        upd_df = base_df.drop(columns=["_orig_idx"]).drop(index=orig_row_idx).reset_index(drop=True)
+                        write_teachers_sheet_ordered(upd_df)
+                        st.success("🗑️ Record එක Delete වුණා & Summary update වුණා!")
+                        st.rerun()
 
         a4_search_html = build_search_results_a4_html(res_df, " | ".join(filter_parts))
         p1, p2 = st.columns(2)
