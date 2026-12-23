@@ -61,20 +61,6 @@ st.markdown(
             background-color: #f8fafc;
             border-right: 1px solid #e2e8f0;
         }
-        @media print {
-            section[data-testid="stSidebar"],
-            header[data-testid="stHeader"],
-            .stDeployButton,
-            .main-header,
-            .no-print-ui {
-                display: none !important;
-            }
-            .main .block-container {
-                padding: 0 !important;
-                margin: 0 !important;
-                max-width: 100% !important;
-            }
-        }
     </style>
     """,
     unsafe_allow_html=True,
@@ -629,107 +615,119 @@ def build_blank_a4_form_html(divisions: list[str], qualifications: list[str], tr
     qual_html = _checks(qualifications)
     tr_html = _checks(transfers)
 
-    return f"""<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    @page {{ size: A4 portrait; margin: 10mm; }}
-    body {{
-      font-family: "Noto Sans Sinhala", "Nirmala UI", Arial, sans-serif;
-      color: #111827;
-      margin: 0;
-      padding: 12px;
-      font-size: 12px;
-    }}
-    .hdr {{
-      text-align: center;
-      border-bottom: 2px solid #1e3a8a;
-      padding-bottom: 8px;
-      margin-bottom: 12px;
-    }}
-    .hdr h2 {{ margin: 0; font-size: 17px; color: #1e3a8a; }}
-    .hdr p {{ margin: 2px 0 0; font-size: 12px; color: #374151; }}
-    table {{ width: 100%; border-collapse: collapse; }}
-    td {{
-      border: 1px solid #4b5563;
-      padding: 7px 8px;
-      vertical-align: top;
-    }}
-    .lbl {{ font-weight: 700; width: 28%; background: #f8fafc; }}
-    .chk {{ display: inline-flex; align-items: center; margin-right: 12px; margin-bottom: 4px; }}
-    .box {{
-      display: inline-block;
-      width: 12px; height: 12px;
-      border: 1.4px solid #111827;
-      margin-right: 5px;
-    }}
-    .date-boxes span {{
-      display: inline-block;
-      width: 18px; height: 18px;
-      border: 1px solid #111827;
-      margin-right: 2px;
-      text-align: center;
-      font-size: 10px;
-      line-height: 18px;
-      color: #6b7280;
-    }}
-    .sep {{ margin: 0 5px; font-weight: 700; }}
-    .line {{ border-bottom: 1px dotted #6b7280; height: 18px; }}
-    .sig-row {{ margin-top: 26px; display: flex; justify-content: space-between; }}
-    .sig {{ width: 45%; border-top: 1px solid #111827; text-align: center; padding-top: 4px; font-size: 11px; }}
-  </style>
-</head>
-<body>
-  <div class="hdr">
-    <h2>වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය</h2>
-    <p>ගුරු තොරතුරු ඇතුළත් කිරීමේ පෝරමය (Manual Entry - A4)</p>
-  </div>
-  <table>
-    <tr><td class="lbl">කොට්ඨාසය *</td><td>{div_html}</td></tr>
-    <tr><td class="lbl">පාසලේ නම *</td><td><div class="line"></div></td></tr>
-    <tr><td class="lbl">සංගණන අංකය</td><td><div class="line"></div></td></tr>
-    <tr><td class="lbl">ගුරුභවතාගේ සම්පූර්ණ නම *</td><td><div class="line"></div></td></tr>
-    <tr><td class="lbl">ස්ත්‍රී / පුරුෂ භාවය</td><td>{gen_html}</td></tr>
-    <tr><td class="lbl">ජාතික හැඳුනුම්පත් අංකය (NIC) *</td><td><div class="line"></div></td></tr>
-    <tr>
-      <td class="lbl">උපන් දිනය *</td>
-      <td class="date-boxes">
-        <span>Y</span><span>Y</span><span>Y</span><span>Y</span><span class="sep">-</span>
-        <span>M</span><span>M</span><span class="sep">-</span>
-        <span>D</span><span>D</span>
-      </td>
-    </tr>
-    <tr><td class="lbl">දුරකථන අංකය</td><td><div class="line"></div></td></tr>
-    <tr><td class="lbl">පෞද්ගලික ලිපිනය</td><td><div class="line"></div><div class="line"></div></td></tr>
-    <tr><td class="lbl">සුදුසුකම</td><td>{qual_html}</td></tr>
-    <tr><td class="lbl">මාරුවීම් ඉල්ලුම්</td><td>{tr_html}</td></tr>
-    <tr>
-      <td class="lbl">මුල් පත්වීම් දිනය</td>
-      <td class="date-boxes">
-        <span>Y</span><span>Y</span><span>Y</span><span>Y</span><span class="sep">-</span>
-        <span>M</span><span>M</span><span class="sep">-</span>
-        <span>D</span><span>D</span>
-      </td>
-    </tr>
-    <tr>
-      <td class="lbl">පාසලට පැමිණි දිනය</td>
-      <td class="date-boxes">
-        <span>Y</span><span>Y</span><span>Y</span><span>Y</span><span class="sep">-</span>
-        <span>M</span><span>M</span><span class="sep">-</span>
-        <span>D</span><span>D</span>
-      </td>
-    </tr>
-    <tr><td class="lbl">පත්වීම් විෂය *</td><td><div class="line"></div></td></tr>
-    <tr><td class="lbl">වෙනත් විෂය 1 / 2 / 3</td><td><div class="line"></div></td></tr>
-    <tr><td class="lbl">වෙනත් විස්තර</td><td><div class="line"></div><div class="line"></div></td></tr>
-  </table>
-  <div class="sig-row">
-    <div class="sig">ගුරුභවතාගේ අත්සන / දිනය</div>
-    <div class="sig">විදුහල්පති නිර්දේශය / අත්සන / නිල මුද්‍රාව</div>
-  </div>
-</body>
-</html>"""
+    return f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <style>
+        @page {{ size: A4 portrait; margin: 10mm; }}
+        body {{
+          font-family: "Noto Sans Sinhala", "Nirmala UI", Arial, sans-serif;
+          color: #111827;
+          margin: 0;
+          padding: 12px;
+          font-size: 12px;
+        }}
+        .hdr {{
+          text-align: center;
+          border-bottom: 2px solid #1e3a8a;
+          padding-bottom: 8px;
+          margin-bottom: 12px;
+        }}
+        .hdr h2 {{ margin: 0; font-size: 17px; color: #1e3a8a; }}
+        .hdr p {{ margin: 2px 0 0; font-size: 12px; color: #374151; }}
+        table {{ width: 100%; border-collapse: collapse; }}
+        td {{
+          border: 1px solid #4b5563;
+          padding: 7px 8px;
+          vertical-align: top;
+        }}
+        .lbl {{ font-weight: 700; width: 28%; background: #f8fafc; }}
+        .chk {{ display: inline-flex; align-items: center; margin-right: 12px; margin-bottom: 4px; }}
+        .box {{
+          display: inline-block;
+          width: 12px; height: 12px;
+          border: 1.4px solid #111827;
+          margin-right: 5px;
+        }}
+        .date-boxes span {{
+          display: inline-block;
+          width: 18px; height: 18px;
+          border: 1px solid #111827;
+          margin-right: 2px;
+          text-align: center;
+          font-size: 10px;
+          line-height: 18px;
+          color: #6b7280;
+        }}
+        .sep {{ margin: 0 5px; font-weight: 700; }}
+        .line {{ border-bottom: 1px dotted #6b7280; height: 18px; }}
+        .sig-row {{ margin-top: 26px; display: flex; justify-content: space-between; }}
+        .sig {{ width: 45%; border-top: 1px solid #111827; text-align: center; padding-top: 4px; font-size: 11px; }}
+        .no-print {{ margin-bottom: 10px; text-align: right; }}
+        @media print {{
+          .no-print {{ display: none; }}
+          body {{ padding: 0; }}
+        }}
+      </style>
+    </head>
+    <body>
+      <div class="no-print">
+        <button onclick="window.print()" style="padding:8px 16px;background:#1e3a8a;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:700;">
+          🖨️ Print A4 Form
+        </button>
+      </div>
+      <div class="hdr">
+        <h2>වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය</h2>
+        <p>ගුරු තොරතුරු ඇතුළත් කිරීමේ පෝරමය (Manual Entry - A4)</p>
+      </div>
+      <table>
+        <tr><td class="lbl">කොට්ඨාසය *</td><td>{div_html}</td></tr>
+        <tr><td class="lbl">පාසලේ නම *</td><td><div class="line"></div></td></tr>
+        <tr><td class="lbl">සංගණන අංකය</td><td><div class="line"></div></td></tr>
+        <tr><td class="lbl">ගුරුභවතාගේ සම්පූර්ණ නම *</td><td><div class="line"></div></td></tr>
+        <tr><td class="lbl">ස්ත්‍රී / පුරුෂ භාවය</td><td>{gen_html}</td></tr>
+        <tr><td class="lbl">ජාතික හැඳුනුම්පත් අංකය (NIC) *</td><td><div class="line"></div></td></tr>
+        <tr>
+          <td class="lbl">උපන් දිනය *</td>
+          <td class="date-boxes">
+            <span>Y</span><span>Y</span><span>Y</span><span>Y</span><span class="sep">-</span>
+            <span>M</span><span>M</span><span class="sep">-</span>
+            <span>D</span><span>D</span>
+          </td>
+        </tr>
+        <tr><td class="lbl">දුරකථන අංකය</td><td><div class="line"></div></td></tr>
+        <tr><td class="lbl">පෞද්ගලික ලිපිනය</td><td><div class="line"></div><div class="line"></div></td></tr>
+        <tr><td class="lbl">සුදුසුකම</td><td>{qual_html}</td></tr>
+        <tr><td class="lbl">මාරුවීම් ඉල්ලුම්</td><td>{tr_html}</td></tr>
+        <tr>
+          <td class="lbl">මුල් පත්වීම් දිනය</td>
+          <td class="date-boxes">
+            <span>Y</span><span>Y</span><span>Y</span><span>Y</span><span class="sep">-</span>
+            <span>M</span><span>M</span><span class="sep">-</span>
+            <span>D</span><span>D</span>
+          </td>
+        </tr>
+        <tr>
+          <td class="lbl">පාසලට පැමිණි දිනය</td>
+          <td class="date-boxes">
+            <span>Y</span><span>Y</span><span>Y</span><span>Y</span><span class="sep">-</span>
+            <span>M</span><span>M</span><span class="sep">-</span>
+            <span>D</span><span>D</span>
+          </td>
+        </tr>
+        <tr><td class="lbl">පත්වීම් විෂය *</td><td><div class="line"></div></td></tr>
+        <tr><td class="lbl">වෙනත් විෂය 1 / 2 / 3</td><td><div class="line"></div></td></tr>
+        <tr><td class="lbl">වෙනත් විස්තර</td><td><div class="line"></div><div class="line"></div></td></tr>
+      </table>
+      <div class="sig-row">
+        <div class="sig">ගුරුභවතාගේ අත්සන / දිනය</div>
+        <div class="sig">විදුහල්පති නිර්දේශය / අත්සන / නිල මුද්‍රාව</div>
+      </div>
+    </body>
+    </html>
+    """
 
 
 def render_grouped_school_view(df_in: pd.DataFrame, title: str = "🏫 පාසල් අනුව වාර්තාව"):
@@ -757,15 +755,7 @@ if "loaded" not in st.session_state:
         st.error(f"Google Sheet සම්බන්ධ වීමේ දෝෂයක්: {e}")
         st.stop()
 
-NAV_OPTIONS = [
-    "🔍 සෙවීම (Search & Pension Year Range)",
-    "📝 ඇතුළත් කිරීම",
-    "📋 නාමලේඛනය",
-    "🖨️ A4 Form Print",
-]
-if st.session_state.get("nav") not in NAV_OPTIONS:
-    st.session_state["nav"] = NAV_OPTIONS[0]
-
+st.session_state.setdefault("nav", "🔍 සෙවීම (Search & Pension Year Range)")
 st.session_state.setdefault("entry_nonce", 0)
 st.session_state.setdefault("search_filters", {
     "nic": "",
@@ -790,7 +780,16 @@ a4_html_sidebar = build_blank_a4_form_html(
 
 with st.sidebar:
     st.markdown("### 🏫 කාර්යාල පද්ධතිය")
-    nav = st.radio("ප්‍රධාන මෙනුව", NAV_OPTIONS, key="nav")
+    nav = st.radio(
+        "ප්‍රධාන මෙනුව",
+        [
+            "🔍 සෙවීම (Search & Pension Year Range)",
+            "📝 ඇතුළත් කිරීම",
+            "📋 නාමලේඛනය",
+            "🖨️ A4 Form Print",
+        ],
+        key="nav",
+    )
     st.divider()
     st.caption(f"Sheet: **{SHEET_NAME}** → **{TEACHERS_WS_NAME}**")
     if st.button("🔄 Sync Pension Dates from Birth Date", use_container_width=True):
@@ -800,7 +799,7 @@ with st.sidebar:
         st.session_state["lists_dict"] = l_dict
         st.toast("Pension Dates synced from Birth_Date!")
     st.download_button(
-        "⬇️ Download A4 Blank Form (.html)",
+        "🖨️ Download A4 Blank Form (.html)",
         data=a4_html_sidebar.encode("utf-8"),
         file_name="Wellawaya_Teacher_Blank_Form_A4.html",
         mime="text/html",
@@ -994,28 +993,15 @@ def render_list_editor():
 
 
 def render_print_a4_page():
-    st.markdown('<div class="no-print-ui">', unsafe_allow_html=True)
     st.subheader("🖨️ A4 Blank Manual Entry Form (Print)")
-    col_p, col_d = st.columns(2)
-    with col_p:
-        components.html(
-            """
-            <button onclick="window.parent.print()" style="width:100%;padding:10px 14px;background:#1e3a8a;color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer;">
-              🖨️ Print A4 Form (Ctrl+P)
-            </button>
-            """,
-            height=52,
-        )
-    with col_d:
-        st.download_button(
-            "⬇️ Download A4 Blank Form (.html)",
-            data=a4_html_sidebar.encode("utf-8"),
-            file_name="Wellawaya_Teacher_Blank_Form_A4.html",
-            mime="text/html",
-            use_container_width=True,
-        )
-    st.markdown("</div>", unsafe_allow_html=True)
-    components.html(a4_html_sidebar, height=840, scrolling=True)
+    st.download_button(
+        "⬇️ Download A4 Blank Form (.html)",
+        data=a4_html_sidebar.encode("utf-8"),
+        file_name="Wellawaya_Teacher_Blank_Form_A4.html",
+        mime="text/html",
+        use_container_width=True,
+    )
+    components.html(a4_html_sidebar, height=820, scrolling=True)
 
 
 if nav == "🔍 සෙවීම (Search & Pension Year Range)":
