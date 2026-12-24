@@ -58,6 +58,18 @@ st.markdown(
             margin-top: 10px;
             margin-bottom: 12px;
         }
+        .subject-list-box {
+            background: #f8fafc;
+            border: 1px solid #cbd5e1;
+            border-left: 5px solid #1e3a8a;
+            border-radius: 8px;
+            padding: 12px 16px;
+            margin-top: 8px;
+            margin-bottom: 12px;
+            line-height: 1.8;
+            font-size: 15px;
+            color: #0f172a;
+        }
         section[data-testid="stSidebar"] {
             background-color: #f8fafc;
             border-right: 1px solid #e2e8f0;
@@ -372,6 +384,25 @@ def ensure_none_first_subjects(subjects: list[str]) -> list[str]:
     return ["නැත"] + sort_subjects_by_custom_order(cleaned)
 
 
+def build_subject_count_list(df_in: pd.DataFrame) -> list[tuple[str, int]]:
+    """Return sorted list of (Appointment_Subject, count) for 'විෂය - ගණන' display."""
+    if df_in is None or df_in.empty or "Appointment_Subject" not in df_in.columns:
+        return []
+
+    counts: dict[str, int] = {}
+    labels: dict[str, str] = {}
+    for raw in df_in["Appointment_Subject"].tolist():
+        canon = canonical_subject_label(raw)
+        key = normalize_subject_text(canon)
+        counts[key] = counts.get(key, 0) + 1
+        if key not in labels:
+            labels[key] = canon
+
+    items = [(labels[k], int(cnt)) for k, cnt in counts.items()]
+    items.sort(key=lambda pair: (subject_rank(pair[0]), pair[0]))
+    return items
+
+
 def _clean_unicode_spaces(val: str) -> str:
     txt = unicodedata.normalize("NFC", str(val or ""))
     txt = re.sub(r"[\u200b\u200c\u200d\ufeff]", "", txt)
@@ -492,7 +523,6 @@ def build_schools_catalog_df(
     df_schools: pd.DataFrame | None = None,
     df_cadre: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Build full zonal school list (Census_No + Division + School + Approved_Cadre) from Cadre, Schools & Teachers."""
     cadre_map = build_cadre_lookup(df_cadre)
     records: dict[str, dict] = {}
 
@@ -541,7 +571,6 @@ def build_school_summary_from_teachers(
     df_in: pd.DataFrame,
     df_cadre: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Summary table without School_Count: Census_No, Division, School, Approved_Cadre, Teachers_Count, Balance_Status."""
     cols = ["Census_No", "Division", "School", "Approved_Cadre", "Teachers_Count", "Balance_Status"]
     cadre_map = build_cadre_lookup(
         df_cadre if df_cadre is not None else st.session_state.get("df_cadre")
@@ -700,7 +729,6 @@ def enrich_teachers_df(
 
 
 def deduplicate_teachers_df(df_t: pd.DataFrame) -> tuple[pd.DataFrame, int]:
-    """Deduplicate ONLY valid real NIC records; never collapse 'නැත' or blank NIC rows."""
     if df_t is None or df_t.empty:
         return pd.DataFrame(columns=TEACHER_COLS), 0
     work, _ = enrich_teachers_df(df_t)
@@ -1130,6 +1158,61 @@ def build_blank_a4_form_html(divisions: list[str], qualifications: list[str], tr
 </html>"""
 
 
+def inject_form_keyboard_nav():
+    components.html(
+        """
+        <script>
+        (function() {
+            const doc = window.parent.document;
+            if (doc.__wellawayaKeyNavBound) return;
+            doc.__wellawayaKeyNavBound = true;
+
+            function getFocusables(form) {
+                const els = Array.from(form.querySelectorAll(
+                    'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])'
+                ));
+                return els.filter(el => el.offsetParent !== null);
+            }
+
+            doc.addEventListener('keydown', function(e) {
+                const target = e.target;
+                if (!target) return;
+                const form = target.closest('form[data-testid="stForm"]');
+                if (!form) return;
+
+                const isTextInput = target.tagName === 'INPUT' && (target.type === 'text' || target.type === 'search');
+                const isSelect = target.tagName === 'SELECT';
+                if (!isTextInput && !isSelect) return;
+
+                let dir = 0;
+                if (e.key === 'Enter' && !e.shiftKey) {
+                    dir = 1;
+                } else if (isTextInput && e.key === 'ArrowDown') {
+                    dir = 1;
+                } else if (isTextInput && e.key === 'ArrowUp') {
+                    dir = -1;
+                }
+                if (!dir) return;
+
+                const focusables = getFocusables(form);
+                const idx = focusables.indexOf(target);
+                if (idx === -1) return;
+
+                const next = focusables[idx + dir];
+                if (next) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    next.focus();
+                    if (next.tagName === 'INPUT') next.select();
+                }
+            }, true);
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+
 def render_grouped_school_view(df_in: pd.DataFrame, title: str = "🏫 පාසල් අනුව වාර්තාව (Census_No අනුව)"):
     st.markdown(f"#### {title}")
     if df_in is None or df_in.empty:
@@ -1367,6 +1450,7 @@ def hard_reset_entry_form():
 
 def render_entry_form():
     st.subheader("📝 ගුරු තොරතුරු ඇතුළත් කිරීමේ පෝරමය")
+    inject_form_keyboard_nav()
     nonce = st.session_state.get("entry_nonce", 0)
     lists_dict = st.session_state["lists_dict"]
     df_schools = st.session_state["df_schools"]
@@ -1519,7 +1603,6 @@ def render_summary_page():
     df_cadre = st.session_state.get("df_cadre", pd.DataFrame(columns=CADRE_COLS))
     clean_df, _ = deduplicate_teachers_df(df_teachers)
     summary_df = build_school_summary_from_teachers(clean_df, df_cadre=df_cadre)
-    stats = get_teacher_count_stats(clean_df)
 
     total_approved = int(summary_df["Approved_Cadre"].sum()) if not summary_df.empty else 0
     total_teachers = int(summary_df["Teachers_Count"].sum()) if not summary_df.empty else 0
@@ -1544,6 +1627,17 @@ def render_summary_page():
         "Balance_Status": "අතිරික්ත / ඌන තත්ත්වය",
     }
     st.dataframe(summary_df.rename(columns=summary_labels), use_container_width=True, hide_index=True)
+
+    total_balance_txt = format_balance_status(total_approved, total_teachers)
+    st.markdown(
+        f'<div class="total-banner">'
+        f'📌 TOTAL — අනුමත ගුරු එකතුව: {total_approved} | '
+        f'සිටින මුළු ගුරු සංඛ්‍යාව: {total_teachers} | '
+        f'තත්ත්වය: {total_balance_txt}'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
     st.download_button(
         "📥 Download Excel (.xlsx - Teachers + Summary)",
         data=build_excel_download(clean_df),
@@ -1690,6 +1784,24 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
             res_df = res_df[res_df.apply(_in_date_range, axis=1)]
 
         st.dataframe(res_df[display_cols].rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True, height=420)
+
+        subj_items = build_subject_count_list(res_df)
+        list_title = (
+            f"📚 පත්වීම් විෂය අනුව ගුරු සංඛ්‍යාව ({', '.join(sf['schools'])})"
+            if sf["schools"]
+            else "📚 පත්වීම් විෂය අනුව ගුරු සංඛ්‍යාව (මුළු කලාපය)"
+        )
+        st.markdown(f"#### {list_title}")
+        if not subj_items:
+            st.info("පෙන්වීමට දත්ත නැත.")
+        else:
+            lines_html = "<br>".join(f"• {sub} - <b>{cnt}</b>" for sub, cnt in subj_items)
+            total_subj_teachers = sum(cnt for _, cnt in subj_items)
+            st.markdown(
+                f'<div class="subject-list-box">{lines_html}<hr style="margin:8px 0;"><b>TOTAL - {total_subj_teachers}</b></div>',
+                unsafe_allow_html=True,
+            )
+
         render_grouped_school_view(res_df, title="🏫 පාසල් අනුව Search ප්‍රතිඵල (Census_No අනුව)")
         res_stats = get_teacher_count_stats(res_df)
         st.markdown(
