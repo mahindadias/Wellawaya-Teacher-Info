@@ -97,6 +97,7 @@ st.markdown(
 
 SHEET_NAME = "Wellawaya_Teacher_Info"
 TEACHERS_WS_NAME = "Teachers"
+DELETED_WS_NAME = "Deleted_Teachers"
 SUMMARY_WS_NAME = "Summary"
 CADRE_WS_NAME = "Approved_Cadre"
 
@@ -126,9 +127,12 @@ TEACHER_COLS = [
     "Other_Details",
 ]
 
+DELETED_COLS = ["Deleted_At"] + TEACHER_COLS
+
 CADRE_COLS = ["Census_No", "Division", "School", "Approved_Cadre"]
 
 COL_LABELS_SI = {
+    "Deleted_At": "මකා දැමූ වේලාව",
     "Timestamp": "ඇතුළත් කළ වේලාව",
     "Division": "කොට්ඨාසය",
     "School": "පාසලේ නම",
@@ -1135,6 +1139,26 @@ def load_sheet_data(auto_sync_dob: bool = True, force_sync: bool = False):
     else:
         df_t = pd.DataFrame(columns=TEACHER_COLS)
 
+    ws_del = ensure_ws(sh, DELETED_WS_NAME, DELETED_COLS, rows=500)
+    del_vals = ws_del.get_all_values()
+    if len(del_vals) > 1:
+        del_hdrs = [str(h).strip() for h in del_vals[0]]
+        non_empty_del = [
+            (list(r) + [""] * len(del_hdrs))[: len(del_hdrs)]
+            for r in del_vals[1:]
+            if any(str(x).strip() for x in r)
+        ]
+        df_del = (
+            pd.DataFrame(non_empty_del, columns=del_hdrs)
+            .reindex(columns=DELETED_COLS, fill_value="")
+            .fillna("")
+            .astype(str)
+            if non_empty_del
+            else pd.DataFrame(columns=DELETED_COLS)
+        )
+    else:
+        df_del = pd.DataFrame(columns=DELETED_COLS)
+
     ws_l = ensure_ws(sh, "Lists", ["Divisions", "Subjects", "Qualifications", "Transfer_Types"], rows=250)
     l_vals = ws_l.get_all_values()
     lists_dict = {k: list(v) for k, v in DEFAULT_LISTS.items()}
@@ -1147,13 +1171,13 @@ def load_sheet_data(auto_sync_dob: bool = True, force_sync: bool = False):
                 if vals:
                     lists_dict[k] = ["නැත"] + [v for v in dict.fromkeys(vals) if v != "නැත"]
     lists_dict["Subjects"] = ensure_none_first_subjects(SUBJECT_ORDER_LIST + lists_dict["Subjects"])
-    return df_t, df_s, df_c, lists_dict, changed
+    return df_t, df_s, df_c, df_del, lists_dict, changed
 
 
-def write_teachers_df_to_sheet(df_to_save: pd.DataFrame):
+def write_teachers_df_to_sheet(df_to_save: pd.DataFrame, sh=None):
     enriched_df, _ = enrich_teachers_df(df_to_save, st.session_state.get("df_schools"))
-    sh = get_sheet()
-    ws_t = ensure_ws(sh, TEACHERS_WS_NAME, TEACHER_COLS, rows=1500)
+    target_sh = sh or get_sheet()
+    ws_t = ensure_ws(target_sh, TEACHERS_WS_NAME, TEACHER_COLS, rows=1500)
     sheet_hdrs = [str(h).strip() for h in ws_t.row_values(1)] or TEACHER_COLS
     rows_out = [
         [str(r.get(h, "")).strip() for h in sheet_hdrs]
@@ -1162,8 +1186,28 @@ def write_teachers_df_to_sheet(df_to_save: pd.DataFrame):
     ws_t.clear()
     ws_t.update("A1", [sheet_hdrs] + rows_out, value_input_option="USER_ENTERED")
     st.session_state["df_teachers"] = enriched_df
-    sync_summary_sheet(enriched_df, sh=sh, df_cadre=st.session_state.get("df_cadre"))
+    sync_summary_sheet(enriched_df, sh=target_sh, df_cadre=st.session_state.get("df_cadre"))
     return enriched_df
+
+
+def write_deleted_df_to_sheet(df_del_save: pd.DataFrame, sh=None) -> pd.DataFrame:
+    clean_del = df_del_save.copy().reindex(columns=DELETED_COLS, fill_value="").fillna("").astype(str).reset_index(drop=True)
+    target_sh = sh or get_sheet()
+    ws_del = ensure_ws(target_sh, DELETED_WS_NAME, DELETED_COLS, rows=max(500, len(clean_del) + 50))
+    rows_out = [[str(r.get(c, "")).strip() for c in DELETED_COLS] for _, r in clean_del.iterrows()]
+    ws_del.clear()
+    ws_del.update("A1", [DELETED_COLS] + rows_out, value_input_option="USER_ENTERED")
+    st.session_state["df_deleted"] = clean_del
+    return clean_del
+
+
+def append_deleted_record(record_row: pd.Series, sh=None):
+    cur_del = st.session_state.get("df_deleted", pd.DataFrame(columns=DELETED_COLS)).copy().reindex(columns=DELETED_COLS, fill_value="")
+    new_entry = {"Deleted_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+    for c in TEACHER_COLS:
+        new_entry[c] = str(record_row.get(c, "")).strip()
+    updated_del = pd.concat([cur_del, pd.DataFrame([new_entry], columns=DELETED_COLS)], ignore_index=True)
+    write_deleted_df_to_sheet(updated_del, sh=sh)
 
 
 def append_teacher_row(row_dict: dict):
@@ -1233,9 +1277,40 @@ def delete_teacher_record(target_row: pd.Series):
     idx = _match_teacher_index_in_raw(df_raw, target_row)
     if idx is None:
         return False
+    deleted_series = df_raw.iloc[idx].copy()
+    sh = get_sheet()
+    append_deleted_record(deleted_series, sh=sh)
     df_raw = df_raw.drop(index=[idx]).reset_index(drop=True)
-    write_teachers_df_to_sheet(df_raw)
+    write_teachers_df_to_sheet(df_raw, sh=sh)
     return True
+
+
+def restore_deleted_records(indices_to_restore: list[int]) -> int:
+    df_del = st.session_state.get("df_deleted", pd.DataFrame(columns=DELETED_COLS)).copy().reindex(columns=DELETED_COLS, fill_value="").reset_index(drop=True)
+    valid_idxs = [i for i in indices_to_restore if 0 <= i < len(df_del)]
+    if not valid_idxs:
+        return 0
+    restored_rows = df_del.iloc[valid_idxs][TEACHER_COLS].copy()
+    restored_rows["Timestamp"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    df_raw = st.session_state["df_teachers"].copy().reindex(columns=TEACHER_COLS, fill_value="").reset_index(drop=True)
+    combined_teachers = pd.concat([df_raw, restored_rows], ignore_index=True)
+
+    sh = get_sheet()
+    write_teachers_df_to_sheet(combined_teachers, sh=sh)
+    remaining_del = df_del.drop(index=valid_idxs).reset_index(drop=True)
+    write_deleted_df_to_sheet(remaining_del, sh=sh)
+    return len(valid_idxs)
+
+
+def permanently_delete_archived_records(indices_to_purge: list[int]) -> int:
+    df_del = st.session_state.get("df_deleted", pd.DataFrame(columns=DELETED_COLS)).copy().reindex(columns=DELETED_COLS, fill_value="").reset_index(drop=True)
+    valid_idxs = [i for i in indices_to_purge if 0 <= i < len(df_del)]
+    if not valid_idxs:
+        return 0
+    remaining_del = df_del.drop(index=valid_idxs).reset_index(drop=True)
+    write_deleted_df_to_sheet(remaining_del)
+    return len(valid_idxs)
 
 
 def build_excel_download(df_out: pd.DataFrame) -> bytes:
@@ -1485,6 +1560,9 @@ def render_duplicate_nic_section(key_prefix: str = "dup"):
                     full_df.at[idx, col] = val
 
         if deleted_rows:
+            sh = get_sheet()
+            for _, del_r in full_df[full_df["_sheet_row"].isin(deleted_rows)].iterrows():
+                append_deleted_record(del_r, sh=sh)
             full_df = full_df[~full_df["_sheet_row"].isin(deleted_rows)].copy()
 
         full_df = full_df.drop(columns=["_sheet_row"]).reset_index(drop=True)
@@ -1534,12 +1612,54 @@ def render_approved_cadre_page():
         st.rerun()
 
 
+def render_deleted_records_page():
+    st.subheader("🗑️ Deleted Records (මකා දැමූ ගුරු තොරතුරු — Restore / Permanent Delete)")
+    df_del = st.session_state.get("df_deleted", pd.DataFrame(columns=DELETED_COLS)).copy().reindex(columns=DELETED_COLS, fill_value="").reset_index(drop=True)
+
+    if df_del.empty:
+        st.info("Deleted Records කිසිවක් නැත.")
+        return
+
+    st.caption(f"Google Sheet හි **{DELETED_WS_NAME}** tab එකේ Save වී ඇති records: **{len(df_del)}**")
+
+    options_list = [
+        f"{i + 1}. {r['Teacher_Name']} | NIC: {r['NIC']} | {r['School']} (Deleted: {r['Deleted_At']})"
+        for i, r in df_del.iterrows()
+    ]
+    selected_items = st.multiselect(
+        "Restore හෝ Permanently Delete කිරීමට Records තෝරන්න:",
+        options=options_list,
+        key="deleted_records_multiselect",
+    )
+    selected_indices = [options_list.index(lbl) for lbl in selected_items]
+
+    col_r, col_p, col_all = st.columns([2, 2, 1.5])
+    with col_r:
+        if st.button("♻️ Restore Selected to Teachers", type="primary", use_container_width=True, disabled=not selected_indices):
+            cnt = restore_deleted_records(selected_indices)
+            st.success(f"✅ Records {cnt} ක් නැවත Teachers list එකට Restore කළා!")
+            st.rerun()
+    with col_p:
+        if st.button("❌ Permanently Delete Selected", type="secondary", use_container_width=True, disabled=not selected_indices):
+            cnt = permanently_delete_archived_records(selected_indices)
+            st.success(f"🗑️ Records {cnt} ක් සම්පූර්ණයෙන්ම Delete කළා!")
+            st.rerun()
+    with col_all:
+        if st.button("🔥 Clear All Deleted", use_container_width=True):
+            permanently_delete_archived_records(list(range(len(df_del))))
+            st.success("🗑️ සියලුම Deleted Records මකා දැමුවා!")
+            st.rerun()
+
+    st.dataframe(df_del.rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True, height=450)
+
+
 if "loaded" not in st.session_state:
     try:
-        t_df, s_df, c_df, l_dict, _ = load_sheet_data(auto_sync_dob=True, force_sync=False)
+        t_df, s_df, c_df, del_df, l_dict, _ = load_sheet_data(auto_sync_dob=True, force_sync=False)
         st.session_state["df_teachers"] = t_df
         st.session_state["df_schools"] = s_df
         st.session_state["df_cadre"] = c_df
+        st.session_state["df_deleted"] = del_df
         st.session_state["lists_dict"] = l_dict
         st.session_state["loaded"] = True
     except Exception as e:
@@ -1552,6 +1672,7 @@ NAV_OPTIONS = [
     "⚠️ Duplicate NIC (Check & Fix)",
     "🏛️ Approved Cadre",
     "📋 නාමලේඛනය",
+    "🗑️ Deleted Records",
     "📊 Summary Sheet",
     "🖨️ A4 Form Print",
 ]
@@ -1585,6 +1706,7 @@ a4_html_sidebar = build_blank_a4_form_html(
 sidebar_clean_df, _ = deduplicate_teachers_df(st.session_state["df_teachers"])
 sidebar_stats = get_teacher_count_stats(sidebar_clean_df)
 sidebar_dups_cnt = len(get_duplicate_nic_records(st.session_state["df_teachers"]))
+sidebar_del_cnt = len(st.session_state.get("df_deleted", pd.DataFrame()))
 
 with st.sidebar:
     st.markdown("### 🏫 කාර්යාල පද්ධතිය")
@@ -1592,13 +1714,16 @@ with st.sidebar:
     st.divider()
     st.caption(f"Sheet: **{SHEET_NAME}** → **{TEACHERS_WS_NAME}** / **{SUMMARY_WS_NAME}**")
     st.caption(f"👨‍🏫 Teachers Total: **{sidebar_stats['total_rows']}**")
+    if sidebar_del_cnt > 0:
+        st.caption(f"🗑️ Deleted Records: **{sidebar_del_cnt}**")
     if sidebar_dups_cnt > 0:
         st.warning(f"⚠️ Duplicate NIC Records: **{sidebar_dups_cnt}**")
     if st.button("🔄 Sync Pension & Summary Sheet", use_container_width=True):
-        t_df, s_df, c_df, l_dict, _ = load_sheet_data(auto_sync_dob=True, force_sync=True)
+        t_df, s_df, c_df, del_df, l_dict, _ = load_sheet_data(auto_sync_dob=True, force_sync=True)
         st.session_state["df_teachers"] = t_df
         st.session_state["df_schools"] = s_df
         st.session_state["df_cadre"] = c_df
+        st.session_state["df_deleted"] = del_df
         st.session_state["lists_dict"] = l_dict
         st.toast("Pension Dates & Summary sheet synced!")
     st.download_button(
@@ -2034,7 +2159,7 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                 if st.button("🗑️ Delete", type="secondary", use_container_width=True, key="search_del_btn"):
                     if delete_teacher_record(picked_row):
                         st.session_state["search_edit_open"] = False
-                        st.success("✅ Record Delete කළා!")
+                        st.success("✅ Record Delete කර Deleted Records tab එකේ Save කළා!")
                         st.rerun()
 
             if st.session_state.get("search_edit_open"):
@@ -2055,14 +2180,36 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                 ek = f"{st.session_state.get('search_edit_seq', 0)}_{normalize_nic(edit_rec.get('NIC', ''))}_{str(edit_rec.get('Teacher_Name', '')).strip()}"
 
                 df_schools_s = st.session_state["df_schools"]
-                sch_opts_e = [s for s in deduplicate_school_options(df_schools_s["School"].tolist() + clean_df["School"].tolist()) if s != "නැත"]
+                raw_school_candidates = (
+                    df_schools_s["School"].tolist()
+                    + clean_df["School"].tolist()
+                    + [str(edit_rec.get("School", "")).strip()]
+                )
+                sch_opts_e = [
+                    s for s in deduplicate_school_options(raw_school_candidates) if s != "නැත"
+                ]
+                cur_sch_raw = str(edit_rec.get("School", "")).strip()
+                cur_sch = normalize_school_label(cur_sch_raw)
+                cur_sch_key = school_name_fallback_key(cur_sch)
+                matched_sch_idx = 0
+                if cur_sch in sch_opts_e:
+                    matched_sch_idx = sch_opts_e.index(cur_sch)
+                elif cur_sch_key:
+                    for i_s, s_opt in enumerate(sch_opts_e):
+                        if school_name_fallback_key(s_opt) == cur_sch_key:
+                            matched_sch_idx = i_s
+                            cur_sch = s_opt
+                            break
+                if cur_sch and cur_sch != "නැත" and cur_sch not in sch_opts_e:
+                    sch_opts_e = [cur_sch] + sch_opts_e
+                    matched_sch_idx = 0
+
                 div_opts_e = ["නැත"] + [d for d in dict.fromkeys(lists_dict.get("Divisions", [])) if d and d != "නැත"]
                 qual_opts_e = ["නැත"] + [q for q in dict.fromkeys(lists_dict.get("Qualifications", [])) if q and q != "නැත"]
                 tr_opts_e = ["නැත"] + [t for t in dict.fromkeys(lists_dict.get("Transfer_Types", [])) if t and t != "නැත"]
                 sub_opts_e = ensure_none_first_subjects(lists_dict.get("Subjects", []))
 
                 cur_div = str(edit_rec.get("Division", "නැත")).strip()
-                cur_sch = normalize_school_label(edit_rec.get("School", "නැත"))
                 cur_gen = str(edit_rec.get("Gender", "නැත")).strip()
                 cur_qual = str(edit_rec.get("Qualification", "නැත")).strip()
                 cur_tr = str(edit_rec.get("Transfer_Request", "නැත")).strip()
@@ -2080,7 +2227,7 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                     ec1, ec2, ec3 = st.columns(3)
                     with ec1:
                         ed_div = st.selectbox("කොට්ඨාසය", options=div_opts_e, index=div_opts_e.index(cur_div) if cur_div in div_opts_e else 0, key=f"ed_div_{ek}")
-                        ed_sch = st.selectbox("පාසලේ නම", options=sch_opts_e, index=sch_opts_e.index(cur_sch) if cur_sch in sch_opts_e else 0, key=f"ed_sch_{ek}")
+                        ed_sch = st.selectbox("පාසලේ නම", options=sch_opts_e, index=matched_sch_idx, key=f"ed_sch_{ek}")
                         ed_cen = st.text_input("සංගණන අංකය", value=str(edit_rec.get("Census_No", "")), key=f"ed_cen_{ek}")
                         ed_name = st.text_input("ගුරුභවතාගේ නම", value=str(edit_rec.get("Teacher_Name", "")), key=f"ed_name_{ek}")
                         ed_gen = st.selectbox("ස්ත්‍රී/පුරුෂ", options=GENDER_OPTIONS, index=GENDER_OPTIONS.index(cur_gen) if cur_gen in GENDER_OPTIONS else 0, key=f"ed_gen_{ek}")
@@ -2137,11 +2284,12 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                     b_str = ed_bday_d.strftime("%Y-%m-%d") if ed_bday_d else str(edit_rec.get("Birth_Date", "")).strip()
                     f_str = ed_fdate_d.strftime("%Y-%m-%d") if ed_fdate_d else "නැත"
                     s_str = ed_sdate_d.strftime("%Y-%m-%d") if ed_sdate_d else "නැත"
+                    chosen_sch = normalize_school_label(ed_sch) if ed_sch else cur_sch_raw
                     updated_dict = {
                         "Timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                         "Division": ed_div,
-                        "School": normalize_school_label(ed_sch),
-                        "Census_No": resolve_census_no_for_school(ed_sch, ed_cen, df_schools_s, clean_df),
+                        "School": chosen_sch,
+                        "Census_No": resolve_census_no_for_school(chosen_sch, ed_cen, df_schools_s, clean_df),
                         "Teacher_Name": ed_name.strip(),
                         "Gender": ed_gen,
                         "NIC": normalize_nic(ed_nic) or "නැත",
@@ -2209,6 +2357,9 @@ elif nav == "🏛️ Approved Cadre":
 
 elif nav == "📋 නාමලේඛනය":
     render_list_editor()
+
+elif nav == "🗑️ Deleted Records":
+    render_deleted_records_page()
 
 elif nav == "📊 Summary Sheet":
     render_summary_page()
