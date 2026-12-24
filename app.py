@@ -1195,6 +1195,53 @@ def append_teacher_row(row_dict: dict):
     sync_summary_sheet(updated_df, sh=sh, df_cadre=st.session_state.get("df_cadre"))
 
 
+def _match_teacher_index_in_raw(df_raw: pd.DataFrame, record_row: pd.Series) -> int | None:
+    if df_raw is None or df_raw.empty:
+        return None
+    rec_nic = normalize_nic(record_row.get("NIC", ""))
+    rec_name = str(record_row.get("Teacher_Name", "")).strip()
+    rec_school = normalize_school_label(record_row.get("School", ""))
+    rec_bday = str(record_row.get("Birth_Date", "")).strip()
+
+    if rec_nic:
+        nic_matches = df_raw.index[df_raw["NIC"].apply(normalize_nic) == rec_nic].tolist()
+        if nic_matches:
+            for idx in nic_matches:
+                if str(df_raw.at[idx, "Teacher_Name"]).strip() == rec_name:
+                    return int(idx)
+            return int(nic_matches[-1])
+
+    mask = (
+        (df_raw["Teacher_Name"].astype(str).str.strip() == rec_name)
+        & (df_raw["School"].apply(normalize_school_label) == rec_school)
+        & (df_raw["Birth_Date"].astype(str).str.strip() == rec_bday)
+    )
+    matches = df_raw.index[mask].tolist()
+    return int(matches[-1]) if matches else None
+
+
+def update_teacher_record(target_row: pd.Series, updated_dict: dict):
+    df_raw = st.session_state["df_teachers"].copy().reindex(columns=TEACHER_COLS, fill_value="").reset_index(drop=True)
+    idx = _match_teacher_index_in_raw(df_raw, target_row)
+    if idx is None:
+        return False
+    for col in TEACHER_COLS:
+        if col in updated_dict:
+            df_raw.at[idx, col] = updated_dict[col]
+    write_teachers_df_to_sheet(df_raw)
+    return True
+
+
+def delete_teacher_record(target_row: pd.Series):
+    df_raw = st.session_state["df_teachers"].copy().reindex(columns=TEACHER_COLS, fill_value="").reset_index(drop=True)
+    idx = _match_teacher_index_in_raw(df_raw, target_row)
+    if idx is None:
+        return False
+    df_raw = df_raw.drop(index=[idx]).reset_index(drop=True)
+    write_teachers_df_to_sheet(df_raw)
+    return True
+
+
 def build_excel_download(df_out: pd.DataFrame) -> bytes:
     buf = io.BytesIO()
     safe_out = df_out.reindex(columns=[c for c in TEACHER_COLS if c != "Timestamp"], fill_value="")
@@ -1516,6 +1563,7 @@ if st.session_state.get("nav") not in NAV_OPTIONS:
     st.session_state["nav"] = NAV_OPTIONS[0]
 
 st.session_state.setdefault("entry_nonce", 0)
+st.session_state.setdefault("search_edit_open", False)
 st.session_state.setdefault("search_filters", {
     "nic": "",
     "name": "",
@@ -1884,6 +1932,7 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                 "use_year_range": False, "year_from": 2026, "year_to": 2035,
                 "ret_from": None, "ret_to": None,
             }
+            st.session_state["search_edit_open"] = False
             sf = st.session_state["search_filters"]
 
         res_df = clean_df.copy()
@@ -1962,6 +2011,115 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
             )
 
         st.dataframe(res_df[display_cols].rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True, height=420)
+
+        # --- Search Record Edit & Delete ---
+        if not res_df.empty:
+            res_reset = res_df.reset_index(drop=True)
+            rec_options = [
+                f"{i + 1}. {r['Teacher_Name']} | NIC: {r['NIC']} | {r['School']}"
+                for i, r in res_reset.iterrows()
+            ]
+            e_sel, e_btn, d_btn = st.columns([4, 1, 1])
+            with e_sel:
+                picked_label = st.selectbox("✏️ Record තෝරන්න (Edit / Delete)", options=rec_options, key="search_rec_picker")
+            picked_idx = rec_options.index(picked_label)
+            picked_row = res_reset.iloc[picked_idx]
+
+            with e_btn:
+                if st.button("✏️ Edit", use_container_width=True, key="search_open_edit_btn"):
+                    st.session_state["search_edit_open"] = True
+                    st.session_state["search_edit_target_nic"] = str(picked_row.get("NIC", ""))
+                    st.session_state["search_edit_target_name"] = str(picked_row.get("Teacher_Name", ""))
+                    st.rerun()
+            with d_btn:
+                if st.button("🗑️ Delete", type="secondary", use_container_width=True, key="search_del_btn"):
+                    if delete_teacher_record(picked_row):
+                        st.session_state["search_edit_open"] = False
+                        st.success("✅ Record Delete කළා!")
+                        st.rerun()
+
+            if st.session_state.get("search_edit_open"):
+                target_nic = st.session_state.get("search_edit_target_nic", "")
+                target_name = st.session_state.get("search_edit_target_name", "")
+                match_rows = res_reset[
+                    (res_reset["NIC"].astype(str) == target_nic)
+                    & (res_reset["Teacher_Name"].astype(str) == target_name)
+                ]
+                edit_rec = match_rows.iloc[0] if not match_rows.empty else picked_row
+
+                df_schools_s = st.session_state["df_schools"]
+                sch_opts_e = [s for s in deduplicate_school_options(df_schools_s["School"].tolist() + clean_df["School"].tolist()) if s != "නැත"]
+                div_opts_e = ["නැත"] + [d for d in dict.fromkeys(lists_dict.get("Divisions", [])) if d and d != "නැත"]
+                qual_opts_e = ["නැත"] + [q for q in dict.fromkeys(lists_dict.get("Qualifications", [])) if q and q != "නැත"]
+                tr_opts_e = ["නැත"] + [t for t in dict.fromkeys(lists_dict.get("Transfer_Types", [])) if t and t != "නැත"]
+                sub_opts_e = ensure_none_first_subjects(lists_dict.get("Subjects", []))
+
+                with st.form("search_edit_record_form"):
+                    st.markdown(f"#### ✏️ Edit Form — {edit_rec['Teacher_Name']}")
+                    ec1, ec2, ec3 = st.columns(3)
+                    with ec1:
+                        ed_div = st.selectbox("කොට්ඨාසය", options=div_opts_e, index=div_opts_e.index(edit_rec["Division"]) if edit_rec["Division"] in div_opts_e else 0)
+                        ed_sch = st.selectbox("පාසලේ නම", options=sch_opts_e, index=sch_opts_e.index(edit_rec["School"]) if edit_rec["School"] in sch_opts_e else 0)
+                        ed_cen = st.text_input("සංගණන අංකය", value=str(edit_rec["Census_No"]))
+                        ed_name = st.text_input("ගුරුභවතාගේ නම", value=str(edit_rec["Teacher_Name"]))
+                        ed_gen = st.selectbox("ස්ත්‍රී/පුරුෂ", options=GENDER_OPTIONS, index=GENDER_OPTIONS.index(edit_rec["Gender"]) if edit_rec["Gender"] in GENDER_OPTIONS else 0)
+                        ed_nic = st.text_input("ජා.හැ. අංකය", value=str(edit_rec["NIC"]))
+                    with ec2:
+                        ed_bday = st.text_input("උපන් දිනය (YYYY-MM-DD)", value=str(edit_rec["Birth_Date"]))
+                        ed_phone = st.text_input("දුරකථන අංකය", value=str(edit_rec["Phone"]))
+                        ed_addr = st.text_input("ලිපිනය", value=str(edit_rec["Address"]))
+                        ed_qual = st.selectbox("සුදුසුකම", options=qual_opts_e, index=qual_opts_e.index(edit_rec["Qualification"]) if edit_rec["Qualification"] in qual_opts_e else 0)
+                        ed_tr = st.selectbox("මාරුවීම් ඉල්ලුම්", options=tr_opts_e, index=tr_opts_e.index(edit_rec["Transfer_Request"]) if edit_rec["Transfer_Request"] in tr_opts_e else 0)
+                    with ec3:
+                        ed_fdate = st.text_input("මුල් පත්වීම් දිනය", value=str(edit_rec["First_Appointment_Date"]))
+                        ed_sdate = st.text_input("පාසලට පැමිණි දිනය", value=str(edit_rec["Present_School_Date"]))
+                        ed_sub = st.selectbox("පත්වීම් විෂය", options=sub_opts_e, index=sub_opts_e.index(edit_rec["Appointment_Subject"]) if edit_rec["Appointment_Subject"] in sub_opts_e else 0)
+                        ed_subo = st.text_input("වෙනත් ගුරුවරුන් හේතුව", value=str(edit_rec["Appointment_Subject_Other"]))
+                        ed_os1 = st.selectbox("වෙනත් විෂය 1", options=sub_opts_e, index=sub_opts_e.index(edit_rec["Other_Subject_1"]) if edit_rec["Other_Subject_1"] in sub_opts_e else 0)
+                        ed_os2 = st.selectbox("වෙනත් විෂය 2", options=sub_opts_e, index=sub_opts_e.index(edit_rec["Other_Subject_2"]) if edit_rec["Other_Subject_2"] in sub_opts_e else 0)
+                        ed_os3 = st.selectbox("වෙනත් විෂය 3", options=sub_opts_e, index=sub_opts_e.index(edit_rec["Other_Subject_3"]) if edit_rec["Other_Subject_3"] in sub_opts_e else 0)
+                        ed_odet = st.text_input("වෙනත් විස්තර", value=str(edit_rec["Other_Details"]))
+
+                    es1, es2 = st.columns([3, 1])
+                    with es1:
+                        save_edit = st.form_submit_button("💾 Save Edit", type="primary", use_container_width=True)
+                    with es2:
+                        cancel_edit = st.form_submit_button("✖ Close", use_container_width=True)
+
+                if cancel_edit:
+                    st.session_state["search_edit_open"] = False
+                    st.rerun()
+                if save_edit:
+                    b_parsed = parse_date_safe(ed_bday)
+                    updated_dict = {
+                        "Timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "Division": ed_div,
+                        "School": normalize_school_label(ed_sch),
+                        "Census_No": resolve_census_no_for_school(ed_sch, ed_cen, df_schools_s, clean_df),
+                        "Teacher_Name": ed_name.strip(),
+                        "Gender": ed_gen,
+                        "NIC": normalize_nic(ed_nic) or "නැත",
+                        "Birth_Date": b_parsed.strftime("%Y-%m-%d") if b_parsed else ed_bday.strip(),
+                        "DOB": calc_pension_date_from_birth_date(b_parsed) if b_parsed else str(edit_rec["DOB"]),
+                        "Phone": ed_phone.strip() or "නැත",
+                        "Address": ed_addr.strip() or "නැත",
+                        "Qualification": ed_qual,
+                        "First_Appointment_Date": format_date_input_text(ed_fdate),
+                        "Total_Service_Duration": calc_duration(ed_fdate) or "නැත",
+                        "Present_School_Date": format_date_input_text(ed_sdate),
+                        "School_Service_Duration": calc_duration(ed_sdate) or "නැත",
+                        "Appointment_Subject": ed_sub,
+                        "Appointment_Subject_Other": ed_subo.strip() or "නැත",
+                        "Other_Subject_1": ed_os1,
+                        "Other_Subject_2": ed_os2,
+                        "Other_Subject_3": ed_os3,
+                        "Transfer_Request": ed_tr,
+                        "Other_Details": ed_odet.strip() or "නැත",
+                    }
+                    if update_teacher_record(edit_rec, updated_dict):
+                        st.session_state["search_edit_open"] = False
+                        st.success("✅ Record Edit Save වුණා!")
+                        st.rerun()
 
         list_title = f"📚 පත්වීම් විෂය අනුව ගුරු සංඛ්‍යාව ({scope_label})"
         st.markdown(f"#### {list_title}")
