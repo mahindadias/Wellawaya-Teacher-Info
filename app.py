@@ -1,3 +1,4 @@
+import hashlib
 import html
 import io
 import json
@@ -953,6 +954,44 @@ def get_teacher_count_stats(df_in: pd.DataFrame) -> dict[str, int]:
     }
 
 
+def _df_fingerprint(df_in: pd.DataFrame | None) -> str:
+    if df_in is None or df_in.empty:
+        return "empty"
+    h = hashlib.md5()
+    h.update(str(df_in.shape).encode("utf-8"))
+    raw_bytes = pd.util.hash_pandas_object(df_in.fillna("").astype(str), index=False).values.tobytes()
+    h.update(raw_bytes)
+    return h.hexdigest()
+
+
+def invalidate_teacher_cache():
+    st.session_state.pop("_teacher_cache", None)
+
+
+def get_cached_teacher_artifacts():
+    df_t = st.session_state.get("df_teachers", pd.DataFrame(columns=TEACHER_COLS))
+    df_s = st.session_state.get("df_schools", pd.DataFrame(columns=["Division", "School", "Census_No"]))
+    today_s = date.today().isoformat()
+    fp = f"{today_s}|{_df_fingerprint(df_t)}|{_df_fingerprint(df_s)}"
+
+    cached = st.session_state.get("_teacher_cache")
+    if cached and cached.get("fp") == fp:
+        return cached["clean_df"], cached["removed_dup_cnt"], cached["stats"], cached["dups_df"]
+
+    clean_df, removed_dup_cnt = deduplicate_teachers_df(df_t)
+    stats = get_teacher_count_stats(clean_df)
+    dups_df = get_duplicate_nic_records(df_t)
+    artifacts = {
+        "fp": fp,
+        "clean_df": clean_df,
+        "removed_dup_cnt": removed_dup_cnt,
+        "stats": stats,
+        "dups_df": dups_df,
+    }
+    st.session_state["_teacher_cache"] = artifacts
+    return clean_df, removed_dup_cnt, stats, dups_df
+
+
 def _normalize_service_account_info(raw_info: dict) -> dict:
     info = dict(raw_info)
     pk = info.get("private_key", "")
@@ -1202,6 +1241,7 @@ def write_teachers_df_to_sheet(df_to_save: pd.DataFrame, sh=None):
     ws_t.clear()
     ws_t.update("A1", [sheet_hdrs] + rows_out, value_input_option="USER_ENTERED")
     st.session_state["df_teachers"] = enriched_df
+    invalidate_teacher_cache()
     sync_summary_sheet(enriched_df, sh=target_sh, df_cadre=st.session_state.get("df_cadre"))
     return enriched_df
 
@@ -1248,6 +1288,7 @@ def append_teacher_row(row_dict: dict):
     new_row_df = pd.DataFrame([row_map], columns=TEACHER_COLS)
     updated_df = pd.concat([cur_df, new_row_df], ignore_index=True)
     st.session_state["df_teachers"] = updated_df
+    invalidate_teacher_cache()
     sync_summary_sheet(updated_df, sh=sh, df_cadre=st.session_state.get("df_cadre"))
 
 
@@ -1513,7 +1554,7 @@ def inject_form_keyboard_nav():
 def render_duplicate_nic_section(key_prefix: str = "dup"):
     st.subheader("⚠️ Duplicate NIC Records (වෙනම පෙන්වීම හා ID සකස් කිරීම)")
     df_raw = st.session_state["df_teachers"]
-    dups_df = get_duplicate_nic_records(df_raw)
+    _, _, _, dups_df = get_cached_teacher_artifacts()
 
     if dups_df.empty:
         st.success("✅ Duplicate NIC records කිසිවක් නැත! සියලුම IDs නිවැරදියි.")
@@ -1677,6 +1718,7 @@ if "loaded" not in st.session_state:
         st.session_state["df_cadre"] = c_df
         st.session_state["df_deleted"] = del_df
         st.session_state["lists_dict"] = l_dict
+        invalidate_teacher_cache()
         st.session_state["loaded"] = True
     except Exception as e:
         st.error(f"Google Sheet සම්බන්ධ වීමේ දෝෂයක්: {e}")
@@ -1719,9 +1761,8 @@ a4_html_sidebar = build_blank_a4_form_html(
     lists_dict_sidebar.get("Transfer_Types", []),
 )
 
-sidebar_clean_df, _ = deduplicate_teachers_df(st.session_state["df_teachers"])
-sidebar_stats = get_teacher_count_stats(sidebar_clean_df)
-sidebar_dups_cnt = len(get_duplicate_nic_records(st.session_state["df_teachers"]))
+_, _, sidebar_stats, sidebar_dups_df = get_cached_teacher_artifacts()
+sidebar_dups_cnt = len(sidebar_dups_df)
 sidebar_del_cnt = len(st.session_state.get("df_deleted", pd.DataFrame()))
 
 with st.sidebar:
@@ -1741,6 +1782,7 @@ with st.sidebar:
         st.session_state["df_cadre"] = c_df
         st.session_state["df_deleted"] = del_df
         st.session_state["lists_dict"] = l_dict
+        invalidate_teacher_cache()
         st.toast("Pension Dates & Summary sheet synced!")
     st.download_button(
         "⬇️ Download A4 Blank Form (.html)",
@@ -1902,7 +1944,7 @@ def render_list_editor():
         st.info("දත්ත නැත.")
         return
 
-    clean_df, _ = deduplicate_teachers_df(df_teachers)
+    clean_df, _, _, _ = get_cached_teacher_artifacts()
     edit_df = clean_df[display_cols].copy()
     edited = st.data_editor(
         edit_df.rename(columns=COL_LABELS_SI),
@@ -1929,9 +1971,8 @@ def render_list_editor():
 
 def render_summary_page():
     st.subheader("📊 Summary Sheet — Approved Cadre vs Teachers Count")
-    df_teachers = st.session_state["df_teachers"]
     df_cadre = st.session_state.get("df_cadre", pd.DataFrame(columns=CADRE_COLS))
-    clean_df, _ = deduplicate_teachers_df(df_teachers)
+    clean_df, _, _, _ = get_cached_teacher_artifacts()
     summary_df = build_school_summary_from_teachers(clean_df, df_cadre=df_cadre)
 
     total_approved = int(summary_df["Approved_Cadre"].sum()) if not summary_df.empty else 0
@@ -2013,8 +2054,7 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
     if df_teachers.empty:
         st.info("Google Sheet එකේ දත්ත නැත.")
     else:
-        clean_df, removed_dup_cnt = deduplicate_teachers_df(df_teachers)
-        base_stats = get_teacher_count_stats(clean_df)
+        clean_df, removed_dup_cnt, base_stats, _ = get_cached_teacher_artifacts()
         sf = st.session_state["search_filters"]
         school_opts = [s for s in deduplicate_school_options(clean_df["School"].tolist()) if s != "නැත"]
         raw_subs = [str(x).strip() for x in clean_df["Appointment_Subject"].unique() if str(x).strip()]
