@@ -1,5 +1,6 @@
 import html
 import io
+import json
 import re
 import unicodedata
 from datetime import date, datetime
@@ -67,7 +68,7 @@ st.markdown(
             padding: 12px 16px;
             margin-top: 8px;
             margin-bottom: 12px;
-            line-height: 1.8;
+            line-height: 1.85;
             font-size: 15px;
             color: #0f172a;
         }
@@ -349,14 +350,18 @@ _EMPTY_NIC_TOKENS = {"", "නැත", "NONE", "NULL", "NAN", "N/A", "NA", "-"}
 
 
 def normalize_subject_text(val: str) -> str:
-    txt = re.sub(r"\s+", " ", str(val or "").strip())
+    txt = unicodedata.normalize("NFC", str(val or ""))
+    txt = re.sub(r"[\u200b\u200c\u200d\ufeff]", "", txt)
+    txt = re.sub(r"\s+", " ", txt).strip()
     return re.sub(r"\s*,\s*", ",", txt).lower()
 
 
 def canonical_subject_label(sub_name: str) -> str:
-    raw = re.sub(r"\s+", " ", str(sub_name or "").strip())
-    if not raw or raw in ("සඳහන් කර නැත", "නැත"):
-        return "නැත"
+    raw = unicodedata.normalize("NFC", str(sub_name or ""))
+    raw = re.sub(r"[\u200b\u200c\u200d\ufeff]", "", raw)
+    raw = re.sub(r"\s+", " ", raw).strip()
+    if not raw or raw.lower() in ("nan", "none", "null", "-", "සඳහන් කර නැත", "නැත"):
+        return "සඳහන් කර නැත"
     return _EXACT_OR_ALIAS_MAP.get(raw, raw)
 
 
@@ -386,13 +391,13 @@ def ensure_none_first_subjects(subjects: list[str]) -> list[str]:
 
 
 def build_subject_count_list(df_in: pd.DataFrame) -> list[tuple[str, int]]:
-    """Return sorted list of (Appointment_Subject, count) for 'විෂය - ගණන' display."""
+    """Return sorted list of (Appointment_Subject, count) strictly from df_in."""
     if df_in is None or df_in.empty or "Appointment_Subject" not in df_in.columns:
         return []
 
     counts: dict[str, int] = {}
     labels: dict[str, str] = {}
-    for raw in df_in["Appointment_Subject"].tolist():
+    for raw in df_in["Appointment_Subject"].fillna("").tolist():
         canon = canonical_subject_label(raw)
         key = normalize_subject_text(canon)
         counts[key] = counts.get(key, 0) + 1
@@ -530,7 +535,6 @@ def build_search_subject_print_html(subj_items: list[tuple[str, int]], title: st
 
 def render_popup_print_button(label: str, doc_html: str, key: str, bg: str = "#1e3a8a"):
     """Open a dedicated print window with exact @page orientation (A4 Landscape / Portrait)."""
-    import json
     payload = json.dumps(doc_html)
     components.html(
         f"""
@@ -1922,12 +1926,12 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
             res_df = res_df[res_df.apply(_in_date_range, axis=1)]
 
         scope_label = ", ".join(sf["schools"]) if sf["schools"] else "මුළු කලාපය"
+        subj_items = build_subject_count_list(res_df)
         table_print_html = build_search_table_print_html(
             res_df,
             display_cols,
             f"ගුරු තොරතුරු වාර්තාව - {scope_label} (A4 Landscape)",
         )
-        subj_items = build_subject_count_list(res_df)
         subj_print_html = build_search_subject_print_html(
             subj_items,
             f"පත්වීම් විෂය අනුව ගුරු සංඛ්‍යාව - {scope_label} (A4 Portrait)",
@@ -1964,7 +1968,9 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
         if not subj_items:
             st.info("පෙන්වීමට දත්ත නැත.")
         else:
-            lines_html = "<br>".join(f"• {sub} - <b>{cnt}</b>" for sub, cnt in subj_items)
+            lines_html = "<br>".join(
+                f"• {html.escape(sub)} - <b>{cnt}</b>" for sub, cnt in subj_items
+            )
             total_subj_teachers = sum(cnt for _, cnt in subj_items)
             st.markdown(
                 f'<div class="subject-list-box">{lines_html}<hr style="margin:8px 0;"><b>TOTAL - {total_subj_teachers}</b></div>',
