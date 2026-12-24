@@ -72,6 +72,44 @@ st.markdown(
             margin-top: 10px;
             margin-bottom: 12px;
         }
+        .search-totals-row {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+            margin-top: 8px;
+            margin-bottom: 10px;
+        }
+        .search-total-card-sheet {
+            background: #eff6ff;
+            border: 1.5px solid #2563eb;
+            border-left: 6px solid #1e3a8a;
+            border-radius: 8px;
+            padding: 10px 14px;
+            color: #1e3a8a;
+        }
+        .search-total-card-search {
+            background: #fefce8;
+            border: 1.5px solid #eab308;
+            border-left: 6px solid #ca8a04;
+            border-radius: 8px;
+            padding: 10px 14px;
+            color: #854d0e;
+        }
+        .search-total-label {
+            font-size: 13px;
+            font-weight: 700;
+            margin-bottom: 2px;
+        }
+        .search-total-num {
+            font-size: 24px;
+            font-weight: 800;
+            line-height: 1.2;
+        }
+        .search-total-sub {
+            font-size: 12px;
+            opacity: 0.9;
+            margin-top: 2px;
+        }
         .subject-list-box {
             background: #f8fafc;
             border: 1px solid #cbd5e1;
@@ -2258,6 +2296,24 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                 mime="text/html",
                 use_container_width=True,
             )
+
+        st.markdown(
+            f"""
+            <div class="search-totals-row">
+                <div class="search-total-card-sheet">
+                    <div class="search-total-label">🏫 සම්පූර්ණ ගුරු Total (Sheet Total)</div>
+                    <div class="search-total-num">{base_stats["total_rows"]}</div>
+                    <div class="search-total-sub">Unique NIC: {base_stats["unique_nic"]} | Schools: {base_stats["schools"]}</div>
+                </div>
+                <div class="search-total-card-search">
+                    <div class="search-total-label">🔍 Search ගුරු Total (Filtered Records)</div>
+                    <div class="search-total-num">{res_stats["total_rows"]}</div>
+                    <div class="search-total-sub">Missing NIC: {res_stats["missing_nic"]} | Scope: {html.escape(scope_label)}</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
         st.dataframe(res_df[display_cols].rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True, height=420)
 
