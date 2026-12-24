@@ -391,7 +391,6 @@ def ensure_none_first_subjects(subjects: list[str]) -> list[str]:
 
 
 def build_subject_count_list(df_in: pd.DataFrame) -> list[tuple[str, int]]:
-    """Return sorted list of (Appointment_Subject, count) strictly from df_in."""
     if df_in is None or df_in.empty or "Appointment_Subject" not in df_in.columns:
         return []
 
@@ -410,7 +409,6 @@ def build_subject_count_list(df_in: pd.DataFrame) -> list[tuple[str, int]]:
 
 
 def build_search_table_print_html(df_in: pd.DataFrame, cols: list[str], title: str) -> str:
-    """A4 Landscape printable HTML for full search teacher data table."""
     safe_df = df_in.reindex(columns=cols, fill_value="").fillna("").astype(str)
     headers_html = "".join(f"<th>{html.escape(COL_LABELS_SI.get(c, c))}</th>" for c in cols)
     rows_list = []
@@ -471,7 +469,6 @@ def build_search_table_print_html(df_in: pd.DataFrame, cols: list[str], title: s
 
 
 def build_search_subject_print_html(subj_items: list[tuple[str, int]], title: str) -> str:
-    """A4 Portrait printable HTML for subject-wise teacher count summary."""
     total_cnt = sum(cnt for _, cnt in subj_items)
     rows_html = "\n".join(
         f"<tr><td>{i}</td><td>{html.escape(sub)}</td><td style='text-align:right;font-weight:700;'>{cnt}</td></tr>"
@@ -534,7 +531,6 @@ def build_search_subject_print_html(subj_items: list[tuple[str, int]], title: st
 
 
 def render_popup_print_button(label: str, doc_html: str, key: str, bg: str = "#1e3a8a"):
-    """Open a dedicated print window with exact @page orientation (A4 Landscape / Portrait)."""
     payload = json.dumps(doc_html)
     components.html(
         f"""
@@ -1564,6 +1560,7 @@ if st.session_state.get("nav") not in NAV_OPTIONS:
 
 st.session_state.setdefault("entry_nonce", 0)
 st.session_state.setdefault("search_edit_open", False)
+st.session_state.setdefault("search_edit_seq", 0)
 st.session_state.setdefault("search_filters", {
     "nic": "",
     "name": "",
@@ -2030,6 +2027,8 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                     st.session_state["search_edit_open"] = True
                     st.session_state["search_edit_target_nic"] = str(picked_row.get("NIC", ""))
                     st.session_state["search_edit_target_name"] = str(picked_row.get("Teacher_Name", ""))
+                    st.session_state["search_edit_target_school"] = str(picked_row.get("School", ""))
+                    st.session_state["search_edit_seq"] = st.session_state.get("search_edit_seq", 0) + 1
                     st.rerun()
             with d_btn:
                 if st.button("🗑️ Delete", type="secondary", use_container_width=True, key="search_del_btn"):
@@ -2041,11 +2040,19 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
             if st.session_state.get("search_edit_open"):
                 target_nic = st.session_state.get("search_edit_target_nic", "")
                 target_name = st.session_state.get("search_edit_target_name", "")
+                target_school = st.session_state.get("search_edit_target_school", "")
                 match_rows = res_reset[
                     (res_reset["NIC"].astype(str) == target_nic)
                     & (res_reset["Teacher_Name"].astype(str) == target_name)
+                    & (res_reset["School"].astype(str) == target_school)
                 ]
+                if match_rows.empty:
+                    match_rows = res_reset[
+                        (res_reset["NIC"].astype(str) == target_nic)
+                        & (res_reset["Teacher_Name"].astype(str) == target_name)
+                    ]
                 edit_rec = match_rows.iloc[0] if not match_rows.empty else picked_row
+                ek = f"{st.session_state.get('search_edit_seq', 0)}_{normalize_nic(edit_rec.get('NIC', ''))}_{str(edit_rec.get('Teacher_Name', '')).strip()}"
 
                 df_schools_s = st.session_state["df_schools"]
                 sch_opts_e = [s for s in deduplicate_school_options(df_schools_s["School"].tolist() + clean_df["School"].tolist()) if s != "නැත"]
@@ -2054,31 +2061,68 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                 tr_opts_e = ["නැත"] + [t for t in dict.fromkeys(lists_dict.get("Transfer_Types", [])) if t and t != "නැත"]
                 sub_opts_e = ensure_none_first_subjects(lists_dict.get("Subjects", []))
 
-                with st.form("search_edit_record_form"):
-                    st.markdown(f"#### ✏️ Edit Form — {edit_rec['Teacher_Name']}")
+                cur_div = str(edit_rec.get("Division", "නැත")).strip()
+                cur_sch = normalize_school_label(edit_rec.get("School", "නැත"))
+                cur_gen = str(edit_rec.get("Gender", "නැත")).strip()
+                cur_qual = str(edit_rec.get("Qualification", "නැත")).strip()
+                cur_tr = str(edit_rec.get("Transfer_Request", "නැත")).strip()
+                cur_sub = str(edit_rec.get("Appointment_Subject", "නැත")).strip()
+                cur_os1 = str(edit_rec.get("Other_Subject_1", "නැත")).strip()
+                cur_os2 = str(edit_rec.get("Other_Subject_2", "නැත")).strip()
+                cur_os3 = str(edit_rec.get("Other_Subject_3", "නැත")).strip()
+
+                cur_bday_d = parse_date_safe(edit_rec.get("Birth_Date", ""))
+                cur_fdate_d = parse_date_safe(edit_rec.get("First_Appointment_Date", ""))
+                cur_sdate_d = parse_date_safe(edit_rec.get("Present_School_Date", ""))
+
+                with st.form(f"search_edit_record_form_{ek}"):
+                    st.markdown(f"#### ✏️ Edit Form — {edit_rec['Teacher_Name']} (NIC: {edit_rec['NIC']})")
                     ec1, ec2, ec3 = st.columns(3)
                     with ec1:
-                        ed_div = st.selectbox("කොට්ඨාසය", options=div_opts_e, index=div_opts_e.index(edit_rec["Division"]) if edit_rec["Division"] in div_opts_e else 0)
-                        ed_sch = st.selectbox("පාසලේ නම", options=sch_opts_e, index=sch_opts_e.index(edit_rec["School"]) if edit_rec["School"] in sch_opts_e else 0)
-                        ed_cen = st.text_input("සංගණන අංකය", value=str(edit_rec["Census_No"]))
-                        ed_name = st.text_input("ගුරුභවතාගේ නම", value=str(edit_rec["Teacher_Name"]))
-                        ed_gen = st.selectbox("ස්ත්‍රී/පුරුෂ", options=GENDER_OPTIONS, index=GENDER_OPTIONS.index(edit_rec["Gender"]) if edit_rec["Gender"] in GENDER_OPTIONS else 0)
-                        ed_nic = st.text_input("ජා.හැ. අංකය", value=str(edit_rec["NIC"]))
+                        ed_div = st.selectbox("කොට්ඨාසය", options=div_opts_e, index=div_opts_e.index(cur_div) if cur_div in div_opts_e else 0, key=f"ed_div_{ek}")
+                        ed_sch = st.selectbox("පාසලේ නම", options=sch_opts_e, index=sch_opts_e.index(cur_sch) if cur_sch in sch_opts_e else 0, key=f"ed_sch_{ek}")
+                        ed_cen = st.text_input("සංගණන අංකය", value=str(edit_rec.get("Census_No", "")), key=f"ed_cen_{ek}")
+                        ed_name = st.text_input("ගුරුභවතාගේ නම", value=str(edit_rec.get("Teacher_Name", "")), key=f"ed_name_{ek}")
+                        ed_gen = st.selectbox("ස්ත්‍රී/පුරුෂ", options=GENDER_OPTIONS, index=GENDER_OPTIONS.index(cur_gen) if cur_gen in GENDER_OPTIONS else 0, key=f"ed_gen_{ek}")
+                        ed_nic = st.text_input("ජා.හැ. අංකය", value=str(edit_rec.get("NIC", "")), key=f"ed_nic_{ek}")
                     with ec2:
-                        ed_bday = st.text_input("උපන් දිනය (YYYY-MM-DD)", value=str(edit_rec["Birth_Date"]))
-                        ed_phone = st.text_input("දුරකථන අංකය", value=str(edit_rec["Phone"]))
-                        ed_addr = st.text_input("ලිපිනය", value=str(edit_rec["Address"]))
-                        ed_qual = st.selectbox("සුදුසුකම", options=qual_opts_e, index=qual_opts_e.index(edit_rec["Qualification"]) if edit_rec["Qualification"] in qual_opts_e else 0)
-                        ed_tr = st.selectbox("මාරුවීම් ඉල්ලුම්", options=tr_opts_e, index=tr_opts_e.index(edit_rec["Transfer_Request"]) if edit_rec["Transfer_Request"] in tr_opts_e else 0)
+                        ed_bday_d = st.date_input(
+                            "උපන් දිනය (Calendar)",
+                            value=cur_bday_d,
+                            min_value=date(1950, 1, 1),
+                            max_value=date.today(),
+                            key=f"ed_bday_{ek}",
+                        )
+                        preview_pension = calc_pension_date_from_birth_date(ed_bday_d) or str(edit_rec.get("DOB", ""))
+                        st.markdown(
+                            f'<div class="pension-box">🗓️ විශ්‍රාම යන දිනය (60): {preview_pension or "නැත"}</div>',
+                            unsafe_allow_html=True,
+                        )
+                        ed_phone = st.text_input("දුරකථන අංකය", value=str(edit_rec.get("Phone", "")), key=f"ed_phone_{ek}")
+                        ed_addr = st.text_input("ලිපිනය", value=str(edit_rec.get("Address", "")), key=f"ed_addr_{ek}")
+                        ed_qual = st.selectbox("සුදුසුකම", options=qual_opts_e, index=qual_opts_e.index(cur_qual) if cur_qual in qual_opts_e else 0, key=f"ed_qual_{ek}")
+                        ed_tr = st.selectbox("මාරුවීම් ඉල්ලුම්", options=tr_opts_e, index=tr_opts_e.index(cur_tr) if cur_tr in tr_opts_e else 0, key=f"ed_tr_{ek}")
                     with ec3:
-                        ed_fdate = st.text_input("මුල් පත්වීම් දිනය", value=str(edit_rec["First_Appointment_Date"]))
-                        ed_sdate = st.text_input("පාසලට පැමිණි දිනය", value=str(edit_rec["Present_School_Date"]))
-                        ed_sub = st.selectbox("පත්වීම් විෂය", options=sub_opts_e, index=sub_opts_e.index(edit_rec["Appointment_Subject"]) if edit_rec["Appointment_Subject"] in sub_opts_e else 0)
-                        ed_subo = st.text_input("වෙනත් ගුරුවරුන් හේතුව", value=str(edit_rec["Appointment_Subject_Other"]))
-                        ed_os1 = st.selectbox("වෙනත් විෂය 1", options=sub_opts_e, index=sub_opts_e.index(edit_rec["Other_Subject_1"]) if edit_rec["Other_Subject_1"] in sub_opts_e else 0)
-                        ed_os2 = st.selectbox("වෙනත් විෂය 2", options=sub_opts_e, index=sub_opts_e.index(edit_rec["Other_Subject_2"]) if edit_rec["Other_Subject_2"] in sub_opts_e else 0)
-                        ed_os3 = st.selectbox("වෙනත් විෂය 3", options=sub_opts_e, index=sub_opts_e.index(edit_rec["Other_Subject_3"]) if edit_rec["Other_Subject_3"] in sub_opts_e else 0)
-                        ed_odet = st.text_input("වෙනත් විස්තර", value=str(edit_rec["Other_Details"]))
+                        ed_fdate_d = st.date_input(
+                            "මුල් පත්වීම් දිනය (Calendar)",
+                            value=cur_fdate_d,
+                            min_value=date(1970, 1, 1),
+                            max_value=date.today(),
+                            key=f"ed_fdate_{ek}",
+                        )
+                        ed_sdate_d = st.date_input(
+                            "පාසලට පැමිණි දිනය (Calendar)",
+                            value=cur_sdate_d,
+                            min_value=date(1970, 1, 1),
+                            max_value=date.today(),
+                            key=f"ed_sdate_{ek}",
+                        )
+                        ed_sub = st.selectbox("පත්වීම් විෂය", options=sub_opts_e, index=sub_opts_e.index(cur_sub) if cur_sub in sub_opts_e else 0, key=f"ed_sub_{ek}")
+                        ed_subo = st.text_input("වෙනත් ගුරුවරුන් හේතුව", value=str(edit_rec.get("Appointment_Subject_Other", "")), key=f"ed_subo_{ek}")
+                        ed_os1 = st.selectbox("වෙනත් විෂය 1", options=sub_opts_e, index=sub_opts_e.index(cur_os1) if cur_os1 in sub_opts_e else 0, key=f"ed_os1_{ek}")
+                        ed_os2 = st.selectbox("වෙනත් විෂය 2", options=sub_opts_e, index=sub_opts_e.index(cur_os2) if cur_os2 in sub_opts_e else 0, key=f"ed_os2_{ek}")
+                        ed_os3 = st.selectbox("වෙනත් විෂය 3", options=sub_opts_e, index=sub_opts_e.index(cur_os3) if cur_os3 in sub_opts_e else 0, key=f"ed_os3_{ek}")
+                        ed_odet = st.text_input("වෙනත් විස්තර", value=str(edit_rec.get("Other_Details", "")), key=f"ed_odet_{ek}")
 
                     es1, es2 = st.columns([3, 1])
                     with es1:
@@ -2090,7 +2134,9 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                     st.session_state["search_edit_open"] = False
                     st.rerun()
                 if save_edit:
-                    b_parsed = parse_date_safe(ed_bday)
+                    b_str = ed_bday_d.strftime("%Y-%m-%d") if ed_bday_d else str(edit_rec.get("Birth_Date", "")).strip()
+                    f_str = ed_fdate_d.strftime("%Y-%m-%d") if ed_fdate_d else "නැත"
+                    s_str = ed_sdate_d.strftime("%Y-%m-%d") if ed_sdate_d else "නැත"
                     updated_dict = {
                         "Timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                         "Division": ed_div,
@@ -2099,15 +2145,15 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                         "Teacher_Name": ed_name.strip(),
                         "Gender": ed_gen,
                         "NIC": normalize_nic(ed_nic) or "නැත",
-                        "Birth_Date": b_parsed.strftime("%Y-%m-%d") if b_parsed else ed_bday.strip(),
-                        "DOB": calc_pension_date_from_birth_date(b_parsed) if b_parsed else str(edit_rec["DOB"]),
+                        "Birth_Date": b_str,
+                        "DOB": calc_pension_date_from_birth_date(ed_bday_d) or str(edit_rec.get("DOB", "")),
                         "Phone": ed_phone.strip() or "නැත",
                         "Address": ed_addr.strip() or "නැත",
                         "Qualification": ed_qual,
-                        "First_Appointment_Date": format_date_input_text(ed_fdate),
-                        "Total_Service_Duration": calc_duration(ed_fdate) or "නැත",
-                        "Present_School_Date": format_date_input_text(ed_sdate),
-                        "School_Service_Duration": calc_duration(ed_sdate) or "නැත",
+                        "First_Appointment_Date": f_str,
+                        "Total_Service_Duration": calc_duration(ed_fdate_d) or "නැත",
+                        "Present_School_Date": s_str,
+                        "School_Service_Duration": calc_duration(ed_sdate_d) or "නැත",
                         "Appointment_Subject": ed_sub,
                         "Appointment_Subject_Other": ed_subo.strip() or "නැත",
                         "Other_Subject_1": ed_os1,
