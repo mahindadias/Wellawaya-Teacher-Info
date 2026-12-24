@@ -1213,27 +1213,6 @@ def inject_form_keyboard_nav():
     )
 
 
-def render_grouped_school_view(df_in: pd.DataFrame, title: str = "🏫 පාසල් අනුව වාර්තාව (Census_No අනුව)"):
-    st.markdown(f"#### {title}")
-    if df_in is None or df_in.empty:
-        st.info("පෙන්වීමට දත්ත නැත.")
-        return
-    view_df = df_in.copy()
-    view_df["_sch_clean"] = view_df["School"].apply(normalize_school_label)
-    view_df["_cen_norm"] = view_df["Census_No"].apply(normalize_census_no)
-    view_df["_grp_key"] = view_df["_cen_norm"].apply(lambda x: x if x else "__NO_CENSUS__")
-    display_cols = [c for c in TEACHER_COLS if c != "Timestamp"]
-    for grp_key, grp in view_df.groupby("_grp_key", sort=True):
-        school_name = grp["_sch_clean"].iloc[0]
-        if grp_key == "__NO_CENSUS__":
-            header_lbl = f"⚠️ Census_No නැති Records (ගුරුවරු: {len(grp)})"
-        else:
-            header_lbl = f"Census_No: {grp_key} — {school_name} (ගුරුවරු: {len(grp)})"
-        with st.expander(header_lbl, expanded=False):
-            safe_grp = grp.reindex(columns=display_cols, fill_value="")
-            st.dataframe(safe_grp.rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True)
-
-
 def render_duplicate_nic_section(key_prefix: str = "dup"):
     st.subheader("⚠️ Duplicate NIC Records (වෙනම පෙන්වීම හා ID සකස් කිරීම)")
     df_raw = st.session_state["df_teachers"]
@@ -1802,7 +1781,6 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                 unsafe_allow_html=True,
             )
 
-        render_grouped_school_view(res_df, title="🏫 පාසල් අනුව Search ප්‍රතිඵල (Census_No අනුව)")
         res_stats = get_teacher_count_stats(res_df)
         st.markdown(
             f'<div class="total-banner">'
