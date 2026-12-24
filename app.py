@@ -1,3 +1,4 @@
+import html
 import io
 import re
 import unicodedata
@@ -401,6 +402,164 @@ def build_subject_count_list(df_in: pd.DataFrame) -> list[tuple[str, int]]:
     items = [(labels[k], int(cnt)) for k, cnt in counts.items()]
     items.sort(key=lambda pair: (subject_rank(pair[0]), pair[0]))
     return items
+
+
+def build_search_table_print_html(df_in: pd.DataFrame, cols: list[str], title: str) -> str:
+    """A4 Landscape printable HTML for full search teacher data table."""
+    safe_df = df_in.reindex(columns=cols, fill_value="").fillna("").astype(str)
+    headers_html = "".join(f"<th>{html.escape(COL_LABELS_SI.get(c, c))}</th>" for c in cols)
+    rows_list = []
+    for i, (_, r) in enumerate(safe_df.iterrows(), start=1):
+        cells = "".join(f"<td>{html.escape(str(r.get(c, '')))}</td>" for c in cols)
+        rows_list.append(f"<tr><td>{i}</td>{cells}</tr>")
+    body_rows = "\n".join(rows_list) if rows_list else f'<tr><td colspan="{len(cols) + 1}">දත්ත නැත</td></tr>'
+    printed_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>{html.escape(title)}</title>
+  <style>
+    @page {{ size: A4 landscape; margin: 8mm; }}
+    body {{
+      font-family: "Noto Sans Sinhala", "Nirmala UI", Arial, sans-serif;
+      color: #111827;
+      margin: 0;
+      padding: 8px;
+      font-size: 9px;
+    }}
+    .hdr {{
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      border-bottom: 2px solid #1e3a8a;
+      padding-bottom: 5px;
+      margin-bottom: 8px;
+    }}
+    .hdr h2 {{ margin: 0; font-size: 13px; color: #1e3a8a; }}
+    .hdr .meta {{ font-size: 9px; color: #4b5563; }}
+    table {{ width: 100%; border-collapse: collapse; table-layout: auto; }}
+    th, td {{
+      border: 1px solid #6b7280;
+      padding: 3px 4px;
+      text-align: left;
+      vertical-align: top;
+      word-break: break-word;
+    }}
+    th {{ background: #eff6ff; color: #1e3a8a; font-weight: 700; }}
+    .ftr {{ margin-top: 8px; font-size: 10px; font-weight: 700; }}
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <h2>{html.escape(title)}</h2>
+    <div class="meta">මුළු ගුරුවරු: {len(safe_df)} | දිනය: {printed_at}</div>
+  </div>
+  <table>
+    <thead><tr><th>#</th>{headers_html}</tr></thead>
+    <tbody>{body_rows}</tbody>
+  </table>
+  <div class="ftr">TOTAL TEACHERS: {len(safe_df)}</div>
+</body>
+</html>"""
+
+
+def build_search_subject_print_html(subj_items: list[tuple[str, int]], title: str) -> str:
+    """A4 Portrait printable HTML for subject-wise teacher count summary."""
+    total_cnt = sum(cnt for _, cnt in subj_items)
+    rows_html = "\n".join(
+        f"<tr><td>{i}</td><td>{html.escape(sub)}</td><td style='text-align:right;font-weight:700;'>{cnt}</td></tr>"
+        for i, (sub, cnt) in enumerate(subj_items, start=1)
+    )
+    if not rows_html:
+        rows_html = '<tr><td colspan="3">දත්ත නැත</td></tr>'
+    printed_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>{html.escape(title)}</title>
+  <style>
+    @page {{ size: A4 portrait; margin: 12mm; }}
+    body {{
+      font-family: "Noto Sans Sinhala", "Nirmala UI", Arial, sans-serif;
+      color: #111827;
+      margin: 0;
+      padding: 10px;
+      font-size: 12px;
+    }}
+    .hdr {{
+      border-bottom: 2px solid #1e3a8a;
+      padding-bottom: 6px;
+      margin-bottom: 12px;
+    }}
+    .hdr h2 {{ margin: 0; font-size: 16px; color: #1e3a8a; }}
+    .hdr .meta {{ font-size: 10px; color: #4b5563; margin-top: 3px; }}
+    table {{ width: 100%; border-collapse: collapse; }}
+    th, td {{ border: 1px solid #4b5563; padding: 6px 8px; }}
+    th {{ background: #eff6ff; color: #1e3a8a; text-align: left; }}
+    tr.tot td {{ background: #fefce8; font-weight: 700; font-size: 13px; }}
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <h2>{html.escape(title)}</h2>
+    <div class="meta">වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය | දිනය: {printed_at}</div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:8%;">#</th>
+        <th>පත්වීම් විෂය</th>
+        <th style="width:22%;text-align:right;">ගුරු සංඛ්‍යාව</th>
+      </tr>
+    </thead>
+    <tbody>
+      {rows_html}
+      <tr class="tot">
+        <td colspan="2">TOTAL</td>
+        <td style="text-align:right;">{total_cnt}</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"""
+
+
+def render_popup_print_button(label: str, doc_html: str, key: str, bg: str = "#1e3a8a"):
+    """Open a dedicated print window with exact @page orientation (A4 Landscape / Portrait)."""
+    import json
+    payload = json.dumps(doc_html)
+    components.html(
+        f"""
+        <button id="{html.escape(key)}"
+          style="width:100%;padding:9px 12px;background:{bg};color:#fff;border:none;border-radius:7px;font-weight:700;cursor:pointer;font-size:13px;">
+          {html.escape(label)}
+        </button>
+        <script>
+        (function() {{
+            const btn = document.getElementById({json.dumps(key)});
+            if (!btn) return;
+            btn.onclick = function() {{
+                const htmlDoc = {payload};
+                const win = window.open("", "_blank", "width=1050,height=760");
+                if (!win) {{
+                    alert("Popup blocker blocked print window. Please allow popups for this site.");
+                    return;
+                }}
+                win.document.open();
+                win.document.write(htmlDoc);
+                win.document.close();
+                win.focus();
+                setTimeout(function() {{ win.print(); }}, 350);
+            }};
+        }})();
+        </script>
+        """,
+        height=46,
+    )
 
 
 def _clean_unicode_spaces(val: str) -> str:
@@ -1762,14 +1921,45 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                 return True
             res_df = res_df[res_df.apply(_in_date_range, axis=1)]
 
+        scope_label = ", ".join(sf["schools"]) if sf["schools"] else "මුළු කලාපය"
+        table_print_html = build_search_table_print_html(
+            res_df,
+            display_cols,
+            f"ගුරු තොරතුරු වාර්තාව - {scope_label} (A4 Landscape)",
+        )
+        subj_items = build_subject_count_list(res_df)
+        subj_print_html = build_search_subject_print_html(
+            subj_items,
+            f"පත්වීම් විෂය අනුව ගුරු සංඛ්‍යාව - {scope_label} (A4 Portrait)",
+        )
+
+        p1, p2, p3 = st.columns(3)
+        with p1:
+            render_popup_print_button(
+                "🖨️ Print Full Table (A4 Landscape)",
+                table_print_html,
+                key="print_search_table_land",
+                bg="#1e3a8a",
+            )
+        with p2:
+            render_popup_print_button(
+                "🖨️ Print Subject Summary (A4 Portrait)",
+                subj_print_html,
+                key="print_search_subj_port",
+                bg="#0f766e",
+            )
+        with p3:
+            st.download_button(
+                "⬇️ Download Table HTML (Landscape)",
+                data=table_print_html.encode("utf-8"),
+                file_name="Wellawaya_Search_Table_A4_Landscape.html",
+                mime="text/html",
+                use_container_width=True,
+            )
+
         st.dataframe(res_df[display_cols].rename(columns=COL_LABELS_SI), use_container_width=True, hide_index=True, height=420)
 
-        subj_items = build_subject_count_list(res_df)
-        list_title = (
-            f"📚 පත්වීම් විෂය අනුව ගුරු සංඛ්‍යාව ({', '.join(sf['schools'])})"
-            if sf["schools"]
-            else "📚 පත්වීම් විෂය අනුව ගුරු සංඛ්‍යාව (මුළු කලාපය)"
-        )
+        list_title = f"📚 පත්වීම් විෂය අනුව ගුරු සංඛ්‍යාව ({scope_label})"
         st.markdown(f"#### {list_title}")
         if not subj_items:
             st.info("පෙන්වීමට දත්ත නැත.")
