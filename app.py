@@ -39,6 +39,17 @@ st.markdown(
             margin-top: 4px;
             margin-bottom: 8px;
         }
+        .future-duration-box {
+            background: #fef2f2;
+            border: 1.5px solid #ef4444;
+            border-left: 5px solid #dc2626;
+            padding: 8px 12px;
+            border-radius: 5px;
+            font-weight: 700;
+            color: #991b1b;
+            margin-top: 4px;
+            margin-bottom: 8px;
+        }
         .pension-box {
             background: #fdf4ff;
             border-left: 4px solid #9333ea;
@@ -827,13 +838,18 @@ def calc_pension_date_from_birth_date(birth_val) -> str:
     return (bday + relativedelta(years=60)).strftime("%Y-%m-%d")
 
 
-def calc_duration(d):
+def is_future_date(d) -> bool:
+    dt = d if isinstance(d, date) else parse_date_safe(d)
+    return bool(dt and dt > date.today())
+
+
+def calc_duration(d, allow_future_label: bool = True):
     dt = d if isinstance(d, date) else parse_date_safe(d)
     if not dt:
         return ""
     today = date.today()
     if dt > today:
-        return "වලංගු නොවන දිනයකි"
+        return "අනාගත දිනයකි (වැඩ භාරගන්නා දිනය)" if allow_future_label else "වලංගු නොවන දිනයකි"
     diff = relativedelta(today, dt)
     return f"වසර {diff.years}, මාස {diff.months}, දින {diff.days}"
 
@@ -877,14 +893,14 @@ def enrich_teachers_df(
 
         fd_d = parse_date_safe(r.get("First_Appointment_Date", ""))
         if fd_d:
-            dur = calc_duration(fd_d)
+            dur = calc_duration(fd_d, allow_future_label=False)
             if str(r.get("Total_Service_Duration", "")).strip() != dur:
                 work.at[idx, "Total_Service_Duration"] = dur
                 changed = True
 
         sd_d = parse_date_safe(r.get("Present_School_Date", ""))
         if sd_d:
-            dur = calc_duration(sd_d)
+            dur = calc_duration(sd_d, allow_future_label=True)
             if str(r.get("School_Service_Duration", "")).strip() != dur:
                 work.at[idx, "School_Service_Duration"] = dur
                 changed = True
@@ -1807,12 +1823,14 @@ def render_entry_form():
         with c3:
             first_date_txt = st.text_input("මුල් පත්වීම් දිනය (YYYY-MM-DD)", value="", key=f"fdate_{nonce}")
             st.markdown(
-                f'<div class="duration-box">⏳ කලාපයේ / මුළු සේවා කාලය: {calc_duration(first_date_txt) or "නැත"}</div>',
+                f'<div class="duration-box">⏳ කලාපයේ / මුළු සේවා කාලය: {calc_duration(first_date_txt, allow_future_label=False) or "නැත"}</div>',
                 unsafe_allow_html=True,
             )
-            sch_date_txt = st.text_input("පාසලට පැමිණි දිනය (YYYY-MM-DD)", value="", key=f"sdate_{nonce}")
+            sch_date_txt = st.text_input("පාසලට පැමිණි දිනය (YYYY-MM-DD — අනාගත දිනයක් වුවද දැමිය හැක)", value="", key=f"sdate_{nonce}")
+            sch_dur_txt = calc_duration(sch_date_txt, allow_future_label=True) or "නැත"
+            sch_box_cls = "future-duration-box" if is_future_date(sch_date_txt) else "duration-box"
             st.markdown(
-                f'<div class="duration-box">⏳ පාසලේ සේවා කාලය: {calc_duration(sch_date_txt) or "නැත"}</div>',
+                f'<div class="{sch_box_cls}">⏳ පාසලේ සේවා කාලය: {sch_dur_txt}</div>',
                 unsafe_allow_html=True,
             )
 
@@ -1859,9 +1877,9 @@ def render_entry_form():
                 "Address": address.strip() or "නැත",
                 "Qualification": qualification,
                 "First_Appointment_Date": format_date_input_text(first_date_txt),
-                "Total_Service_Duration": calc_duration(first_date_txt) or "නැත",
+                "Total_Service_Duration": calc_duration(first_date_txt, allow_future_label=False) or "නැත",
                 "Present_School_Date": format_date_input_text(sch_date_txt),
-                "School_Service_Duration": calc_duration(sch_date_txt) or "නැත",
+                "School_Service_Duration": calc_duration(sch_date_txt, allow_future_label=True) or "නැත",
                 "Appointment_Subject": app_subject,
                 "Appointment_Subject_Other": app_sub_other.strip() or "නැත",
                 "Other_Subject_1": os1,
@@ -2254,15 +2272,21 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                             "මුල් පත්වීම් දිනය (Calendar)",
                             value=cur_fdate_d,
                             min_value=date(1970, 1, 1),
-                            max_value=date.today(),
+                            max_value=date(2100, 12, 31),
                             key=f"ed_fdate_{ek}",
                         )
                         ed_sdate_d = st.date_input(
-                            "පාසලට පැමිණි දිනය (Calendar)",
+                            "පාසලට පැමිණි දිනය (Calendar — අනාගත දිනයක් වුවද දැමිය හැක)",
                             value=cur_sdate_d,
                             min_value=date(1970, 1, 1),
-                            max_value=date.today(),
+                            max_value=date(2100, 12, 31),
                             key=f"ed_sdate_{ek}",
+                        )
+                        ed_dur_txt = calc_duration(ed_sdate_d, allow_future_label=True) or "නැත"
+                        ed_box_cls = "future-duration-box" if is_future_date(ed_sdate_d) else "duration-box"
+                        st.markdown(
+                            f'<div class="{ed_box_cls}">⏳ පාසලේ සේවා කාලය: {ed_dur_txt}</div>',
+                            unsafe_allow_html=True,
                         )
                         ed_sub = st.selectbox("පත්වීම් විෂය", options=sub_opts_e, index=sub_opts_e.index(cur_sub) if cur_sub in sub_opts_e else 0, key=f"ed_sub_{ek}")
                         ed_subo = st.text_input("වෙනත් ගුරුවරුන් හේතුව", value=str(edit_rec.get("Appointment_Subject_Other", "")), key=f"ed_subo_{ek}")
@@ -2299,9 +2323,9 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                         "Address": ed_addr.strip() or "නැත",
                         "Qualification": ed_qual,
                         "First_Appointment_Date": f_str,
-                        "Total_Service_Duration": calc_duration(ed_fdate_d) or "නැත",
+                        "Total_Service_Duration": calc_duration(ed_fdate_d, allow_future_label=False) or "නැත",
                         "Present_School_Date": s_str,
-                        "School_Service_Duration": calc_duration(ed_sdate_d) or "නැත",
+                        "School_Service_Duration": calc_duration(ed_sdate_d, allow_future_label=True) or "නැත",
                         "Appointment_Subject": ed_sub,
                         "Appointment_Subject_Other": ed_subo.strip() or "නැත",
                         "Other_Subject_1": ed_os1,
