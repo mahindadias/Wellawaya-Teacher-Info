@@ -966,6 +966,7 @@ def _df_fingerprint(df_in: pd.DataFrame | None) -> str:
 
 def invalidate_teacher_cache():
     st.session_state.pop("_teacher_cache", None)
+    st.session_state.pop("_search_res_cache", None)
 
 
 def get_cached_teacher_artifacts():
@@ -1738,6 +1739,7 @@ if st.session_state.get("nav") not in NAV_OPTIONS:
     st.session_state["nav"] = NAV_OPTIONS[0]
 
 st.session_state.setdefault("entry_nonce", 0)
+st.session_state.setdefault("search_nonce", 0)
 st.session_state.setdefault("search_edit_open", False)
 st.session_state.setdefault("search_edit_seq", 0)
 st.session_state.setdefault("search_filters", {
@@ -2043,6 +2045,31 @@ def render_print_a4_page():
     components.html(a4_html_sidebar, height=840, scrolling=True)
 
 
+def reset_search_bar_and_filters(clear_search_bar_only: bool = False):
+    st.session_state["search_nonce"] = st.session_state.get("search_nonce", 0) + 1
+    st.session_state["search_edit_open"] = False
+    st.session_state.pop("_search_res_cache", None)
+    if clear_search_bar_only:
+        cur = dict(st.session_state.get("search_filters", {}))
+        cur["nic"] = ""
+        cur["name"] = ""
+        st.session_state["search_filters"] = cur
+    else:
+        st.session_state["search_filters"] = {
+            "nic": "",
+            "name": "",
+            "schools": [],
+            "subjs": [],
+            "genders": [],
+            "divs": [],
+            "use_year_range": False,
+            "year_from": 2026,
+            "year_to": 2035,
+            "ret_from": None,
+            "ret_to": None,
+        }
+
+
 if nav == "📝 ඇතුළත් කිරීම":
     render_entry_form()
 
@@ -2056,6 +2083,7 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
     else:
         clean_df, removed_dup_cnt, base_stats, _ = get_cached_teacher_artifacts()
         sf = st.session_state["search_filters"]
+        sn = st.session_state.get("search_nonce", 0)
         school_opts = [s for s in deduplicate_school_options(clean_df["School"].tolist()) if s != "නැත"]
         raw_subs = [str(x).strip() for x in clean_df["Appointment_Subject"].unique() if str(x).strip()]
         subj_unique = ensure_none_first_subjects(
@@ -2063,40 +2091,42 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
         )
         gender_unique = sorted([x for x in clean_df["Gender"].unique() if str(x).strip()])
 
-        with st.form("search_form"):
+        with st.form(f"search_form_{sn}"):
             s1, s2, s3 = st.columns(3)
             with s1:
-                f_nic = st.text_input("🆔 NIC", value=sf["nic"]).strip()
+                f_nic = st.text_input("🆔 NIC", value=sf["nic"], key=f"search_nic_{sn}").strip()
             with s2:
-                f_name = st.text_input("👤 නම", value=sf["name"]).strip()
+                f_name = st.text_input("👤 නම", value=sf["name"], key=f"search_name_{sn}").strip()
             with s3:
-                f_schools = st.multiselect("🏫 පාසල්", school_opts, default=[x for x in sf["schools"] if x in school_opts])
+                f_schools = st.multiselect("🏫 පාසල්", school_opts, default=[x for x in sf["schools"] if x in school_opts], key=f"search_sch_{sn}")
 
             s4, s5, s6 = st.columns([2.5, 1.25, 1.25])
             with s4:
-                f_subjs = st.multiselect("📚 විෂය", subj_unique, default=[x for x in sf["subjs"] if x in subj_unique])
+                f_subjs = st.multiselect("📚 විෂය", subj_unique, default=[x for x in sf["subjs"] if x in subj_unique], key=f"search_sub_{sn}")
             with s5:
-                f_genders = st.multiselect("⚧ Gender", gender_unique, default=[x for x in sf["genders"] if x in gender_unique])
+                f_genders = st.multiselect("⚧ Gender", gender_unique, default=[x for x in sf["genders"] if x in gender_unique], key=f"search_gen_{sn}")
             with s6:
-                f_divs = st.multiselect("📍 කොට්ඨාස", lists_dict["Divisions"], default=[x for x in sf["divs"] if x in lists_dict["Divisions"]])
+                f_divs = st.multiselect("📍 කොට්ඨාස", lists_dict["Divisions"], default=[x for x in sf["divs"] if x in lists_dict["Divisions"]], key=f"search_div_{sn}")
 
             y1, y2, y3, y4, y5 = st.columns([1.3, 1.5, 1.5, 1.8, 1.8])
             with y1:
-                f_use_yr = st.checkbox("Year Range Enable", value=bool(sf["use_year_range"]))
+                f_use_yr = st.checkbox("Year Range Enable", value=bool(sf["use_year_range"]), key=f"search_uyr_{sn}")
             with y2:
-                f_yr_from = st.number_input("Pension Year සිට", min_value=1990, max_value=2100, value=int(sf["year_from"]), step=1)
+                f_yr_from = st.number_input("Pension Year සිට", min_value=1990, max_value=2100, value=int(sf["year_from"]), step=1, key=f"search_yrf_{sn}")
             with y3:
-                f_yr_to = st.number_input("Pension Year දක්වා", min_value=1990, max_value=2100, value=int(sf["year_to"]), step=1)
+                f_yr_to = st.number_input("Pension Year දක්වා", min_value=1990, max_value=2100, value=int(sf["year_to"]), step=1, key=f"search_yrt_{sn}")
             with y4:
-                f_ret_from = st.date_input("Pension Date සිට", value=sf["ret_from"], min_value=date(1990, 1, 1), max_value=date(2100, 12, 31))
+                f_ret_from = st.date_input("Pension Date සිට", value=sf["ret_from"], min_value=date(1990, 1, 1), max_value=date(2100, 12, 31), key=f"search_rf_{sn}")
             with y5:
-                f_ret_to = st.date_input("Pension Date දක්වා", value=sf["ret_to"], min_value=date(1990, 1, 1), max_value=date(2100, 12, 31))
+                f_ret_to = st.date_input("Pension Date දක්වා", value=sf["ret_to"], min_value=date(1990, 1, 1), max_value=date(2100, 12, 31), key=f"search_rt_{sn}")
 
-            b1, b2 = st.columns([2, 1])
+            b1, b2, b3 = st.columns([2, 1, 1])
             with b1:
                 apply_btn = st.form_submit_button("🔍 Search Apply", type="primary", use_container_width=True)
             with b2:
-                reset_btn = st.form_submit_button("🧹 Reset Filters", use_container_width=True)
+                clear_bar_btn = st.form_submit_button("🧹 Clear Search Bar", use_container_width=True)
+            with b3:
+                reset_btn = st.form_submit_button("♻️ Reset Filters", use_container_width=True)
 
         if apply_btn:
             st.session_state["search_filters"] = {
@@ -2105,66 +2135,105 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                 "year_from": int(f_yr_from), "year_to": int(f_yr_to),
                 "ret_from": f_ret_from, "ret_to": f_ret_to,
             }
+            st.session_state.pop("_search_res_cache", None)
             sf = st.session_state["search_filters"]
+        elif clear_bar_btn:
+            reset_search_bar_and_filters(clear_search_bar_only=True)
+            st.rerun()
         elif reset_btn:
-            st.session_state["search_filters"] = {
-                "nic": "", "name": "", "schools": [], "subjs": [], "genders": [], "divs": [],
-                "use_year_range": False, "year_from": 2026, "year_to": 2035,
-                "ret_from": None, "ret_to": None,
+            reset_search_bar_and_filters(clear_search_bar_only=False)
+            st.rerun()
+
+        search_fp = hashlib.md5(
+            json.dumps(
+                {
+                    "data": _df_fingerprint(clean_df),
+                    "nic": sf["nic"],
+                    "name": sf["name"],
+                    "schools": sf["schools"],
+                    "subjs": sf["subjs"],
+                    "genders": sf["genders"],
+                    "divs": sf["divs"],
+                    "use_year_range": bool(sf["use_year_range"]),
+                    "year_from": int(sf["year_from"]),
+                    "year_to": int(sf["year_to"]),
+                    "ret_from": str(sf.get("ret_from") or ""),
+                    "ret_to": str(sf.get("ret_to") or ""),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()
+
+        cached_search = st.session_state.get("_search_res_cache")
+        if cached_search and cached_search.get("fp") == search_fp:
+            res_df = cached_search["res_df"]
+            subj_items = cached_search["subj_items"]
+            table_print_html = cached_search["table_print_html"]
+            subj_print_html = cached_search["subj_print_html"]
+            res_stats = cached_search["res_stats"]
+        else:
+            res_df = clean_df.copy()
+            if sf["divs"]:
+                res_df = res_df[res_df["Division"].astype(str).str.strip().isin(set(sf["divs"]))]
+            if sf["schools"]:
+                selected_keys = {school_name_fallback_key(x) for x in sf["schools"] if school_name_fallback_key(x)}
+                res_df = res_df[res_df["School"].apply(lambda x: school_name_fallback_key(x) in selected_keys)]
+            if sf["subjs"]:
+                q_norms = {normalize_subject_text(x) for x in sf["subjs"]}
+                q_canons = {canonical_subject_label(x) for x in sf["subjs"]}
+                res_df = res_df[res_df["Appointment_Subject"].apply(lambda v: normalize_subject_text(v) in q_norms or canonical_subject_label(v) in q_canons)]
+            if sf["genders"]:
+                res_df = res_df[res_df["Gender"].astype(str).str.strip().isin(set(sf["genders"]))]
+            if sf["nic"]:
+                res_df = res_df[res_df["NIC"].apply(normalize_nic).str.contains(normalize_nic(sf["nic"]), na=False, regex=False)]
+            if sf["name"]:
+                res_df = res_df[res_df["Teacher_Name"].str.contains(sf["name"], case=False, na=False, regex=False)]
+
+            if sf["use_year_range"]:
+                yr_min = min(int(sf["year_from"]), int(sf["year_to"]))
+                yr_max = max(int(sf["year_from"]), int(sf["year_to"]))
+                def _in_yr_range(row) -> bool:
+                    d_p = parse_date_safe(row.get("DOB", "")) or parse_date_safe(calc_pension_date_from_birth_date(row.get("Birth_Date", "")))
+                    return d_p is not None and yr_min <= d_p.year <= yr_max
+                res_df = res_df[res_df.apply(_in_yr_range, axis=1)]
+
+            ret_from_d = parse_date_safe(sf.get("ret_from"))
+            ret_to_d = parse_date_safe(sf.get("ret_to"))
+            if ret_from_d or ret_to_d:
+                def _in_date_range(row) -> bool:
+                    d_p = parse_date_safe(row.get("DOB", "")) or parse_date_safe(calc_pension_date_from_birth_date(row.get("Birth_Date", "")))
+                    if d_p is None:
+                        return False
+                    if ret_from_d and d_p < ret_from_d:
+                        return False
+                    if ret_to_d and d_p > ret_to_d:
+                        return False
+                    return True
+                res_df = res_df[res_df.apply(_in_date_range, axis=1)]
+
+            scope_label = ", ".join(sf["schools"]) if sf["schools"] else "මුළු කලාපය"
+            subj_items = build_subject_count_list(res_df)
+            table_print_html = build_search_table_print_html(
+                res_df,
+                display_cols,
+                f"ගුරු තොරතුරු වාර්තාව - {scope_label} (A4 Landscape)",
+            )
+            subj_print_html = build_search_subject_print_html(
+                subj_items,
+                f"පත්වීම් විෂය අනුව ගුරු සංඛ්‍යාව - {scope_label} (A4 Portrait)",
+            )
+            res_stats = get_teacher_count_stats(res_df)
+            st.session_state["_search_res_cache"] = {
+                "fp": search_fp,
+                "res_df": res_df,
+                "subj_items": subj_items,
+                "table_print_html": table_print_html,
+                "subj_print_html": subj_print_html,
+                "res_stats": res_stats,
             }
-            st.session_state["search_edit_open"] = False
-            sf = st.session_state["search_filters"]
-
-        res_df = clean_df.copy()
-        if sf["divs"]:
-            res_df = res_df[res_df["Division"].astype(str).str.strip().isin(set(sf["divs"]))]
-        if sf["schools"]:
-            selected_keys = {school_name_fallback_key(x) for x in sf["schools"] if school_name_fallback_key(x)}
-            res_df = res_df[res_df["School"].apply(lambda x: school_name_fallback_key(x) in selected_keys)]
-        if sf["subjs"]:
-            q_norms = {normalize_subject_text(x) for x in sf["subjs"]}
-            q_canons = {canonical_subject_label(x) for x in sf["subjs"]}
-            res_df = res_df[res_df["Appointment_Subject"].apply(lambda v: normalize_subject_text(v) in q_norms or canonical_subject_label(v) in q_canons)]
-        if sf["genders"]:
-            res_df = res_df[res_df["Gender"].astype(str).str.strip().isin(set(sf["genders"]))]
-        if sf["nic"]:
-            res_df = res_df[res_df["NIC"].apply(normalize_nic).str.contains(normalize_nic(sf["nic"]), na=False, regex=False)]
-        if sf["name"]:
-            res_df = res_df[res_df["Teacher_Name"].str.contains(sf["name"], case=False, na=False, regex=False)]
-
-        if sf["use_year_range"]:
-            yr_min = min(int(sf["year_from"]), int(sf["year_to"]))
-            yr_max = max(int(sf["year_from"]), int(sf["year_to"]))
-            def _in_yr_range(row) -> bool:
-                d_p = parse_date_safe(row.get("DOB", "")) or parse_date_safe(calc_pension_date_from_birth_date(row.get("Birth_Date", "")))
-                return d_p is not None and yr_min <= d_p.year <= yr_max
-            res_df = res_df[res_df.apply(_in_yr_range, axis=1)]
-
-        ret_from_d = parse_date_safe(sf.get("ret_from"))
-        ret_to_d = parse_date_safe(sf.get("ret_to"))
-        if ret_from_d or ret_to_d:
-            def _in_date_range(row) -> bool:
-                d_p = parse_date_safe(row.get("DOB", "")) or parse_date_safe(calc_pension_date_from_birth_date(row.get("Birth_Date", "")))
-                if d_p is None:
-                    return False
-                if ret_from_d and d_p < ret_from_d:
-                    return False
-                if ret_to_d and d_p > ret_to_d:
-                    return False
-                return True
-            res_df = res_df[res_df.apply(_in_date_range, axis=1)]
 
         scope_label = ", ".join(sf["schools"]) if sf["schools"] else "මුළු කලාපය"
-        subj_items = build_subject_count_list(res_df)
-        table_print_html = build_search_table_print_html(
-            res_df,
-            display_cols,
-            f"ගුරු තොරතුරු වාර්තාව - {scope_label} (A4 Landscape)",
-        )
-        subj_print_html = build_search_subject_print_html(
-            subj_items,
-            f"පත්වීම් විෂය අනුව ගුරු සංඛ්‍යාව - {scope_label} (A4 Portrait)",
-        )
 
         p1, p2, p3 = st.columns(3)
         with p1:
@@ -2201,8 +2270,8 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
             ]
             e_sel, e_btn, d_btn = st.columns([4, 1, 1])
             with e_sel:
-                picked_label = st.selectbox("✏️ Record තෝරන්න (Edit / Delete)", options=rec_options, key="search_rec_picker")
-            picked_idx = rec_options.index(picked_label)
+                picked_label = st.selectbox("✏️ Record තෝරන්න (Edit / Delete)", options=rec_options, key=f"search_rec_picker_{sn}")
+            picked_idx = rec_options.index(picked_label) if picked_label in rec_options else 0
             picked_row = res_reset.iloc[picked_idx]
 
             with e_btn:
@@ -2217,6 +2286,7 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                 if st.button("🗑️ Delete", type="secondary", use_container_width=True, key="search_del_btn"):
                     if delete_teacher_record(picked_row):
                         st.session_state["search_edit_open"] = False
+                        st.session_state.pop("_search_res_cache", None)
                         st.success("✅ Record Delete කර Deleted Records tab එකේ Save කළා!")
                         st.rerun()
 
@@ -2376,6 +2446,7 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                     }
                     if update_teacher_record(edit_rec, updated_dict):
                         st.session_state["search_edit_open"] = False
+                        st.session_state.pop("_search_res_cache", None)
                         st.success("✅ Record Edit Save වුණා!")
                         st.rerun()
 
@@ -2393,7 +2464,6 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                 unsafe_allow_html=True,
             )
 
-        res_stats = get_teacher_count_stats(res_df)
         st.markdown(
             f'<div class="total-banner">'
             f'📊 Search ගුරුවරු: {res_stats["total_rows"]} / Sheet Total: {base_stats["total_rows"]} '
