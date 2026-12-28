@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import html
 import io
 import json
@@ -150,6 +151,11 @@ TEACHERS_WS_NAME = "Teachers"
 DELETED_WS_NAME = "Deleted_Teachers"
 SUMMARY_WS_NAME = "Summary"
 CADRE_WS_NAME = "Approved_Cadre"
+AUTH_WS_NAME = "Auth_Config"
+
+DEFAULT_AUTH_USER = "admin"
+DEFAULT_AUTH_PASS = "admin123"
+DEFAULT_RESET_PIN = "wellawaya2026"
 
 TEACHER_COLS = [
     "Timestamp",
@@ -414,6 +420,201 @@ def normalize_gender_option(val: str) -> str:
 
 _SCHOOL_ALIAS_MAP = {}
 _EMPTY_NIC_TOKENS = {"", "නැත", "NONE", "NULL", "NAN", "N/A", "NA", "-"}
+
+
+def hash_password_sha256(password: str, salt: str) -> str:
+    return hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest()
+
+
+def verify_password_hash(password: str, salt: str, expected_hash: str) -> bool:
+    if not expected_hash:
+        return False
+    actual = hash_password_sha256(password, salt)
+    return hmac.compare_digest(actual, str(expected_hash).strip())
+
+
+def get_reset_pin() -> str:
+    try:
+        if "auth_reset_pin" in st.secrets and str(st.secrets["auth_reset_pin"]).strip():
+            return str(st.secrets["auth_reset_pin"]).strip()
+    except Exception:
+        pass
+    return DEFAULT_RESET_PIN
+
+
+def _normalize_service_account_info(raw_info: dict) -> dict:
+    info = dict(raw_info)
+    pk = info.get("private_key", "")
+    if isinstance(pk, str):
+        pk = pk.replace("\r\n", "\n").replace("\\r\\n", "\n").replace("\\n", "\n").strip()
+        if pk and not pk.endswith("\n"):
+            pk += "\n"
+        info["private_key"] = pk
+    return info
+
+
+@st.cache_resource
+def get_client():
+    scopes = [
+        "https://www.googleapis.com/auth/spreadsheets",
+        "https://www.googleapis.com/auth/drive",
+    ]
+    if "gcp_service_account" in st.secrets:
+        info = _normalize_service_account_info(st.secrets["gcp_service_account"])
+        creds = Credentials.from_service_account_info(info, scopes=scopes)
+    else:
+        creds = Credentials.from_service_account_file("credentials.json", scopes=scopes)
+    return gspread.authorize(creds)
+
+
+def get_sheet():
+    return get_client().open(SHEET_NAME)
+
+
+def ensure_ws(sh, title: str, headers: list[str], rows: int = 1500):
+    try:
+        ws = sh.worksheet(title)
+    except gspread.WorksheetNotFound:
+        ws = sh.add_worksheet(title=title, rows=rows, cols=max(26, len(headers) + 2))
+        ws.update("A1", [headers], value_input_option="USER_ENTERED")
+        return ws
+    hdrs = [str(h).strip() for h in ws.row_values(1)]
+    if not hdrs:
+        ws.update("A1", [headers], value_input_option="USER_ENTERED")
+    elif "Birth_Date" not in hdrs and title == TEACHERS_WS_NAME:
+        if "DOB" in hdrs:
+            idx = hdrs.index("DOB")
+            hdrs.insert(idx, "Birth_Date")
+        else:
+            hdrs.append("Birth_Date")
+        ws.update("A1", [hdrs], value_input_option="USER_ENTERED")
+    return ws
+
+
+def load_auth_config() -> dict:
+    secret_user = ""
+    secret_hash = ""
+    try:
+        secret_user = str(st.secrets.get("auth_username", "")).strip()
+        secret_hash = str(st.secrets.get("auth_password_hash", "")).strip()
+    except Exception:
+        pass
+    try:
+        sh = get_sheet()
+        ws_a = ensure_ws(sh, AUTH_WS_NAME, ["Username", "Salt", "Password_Hash", "Updated_At"], rows=20)
+        vals = ws_a.get_all_values()
+        if len(vals) > 1 and any(str(x).strip() for x in vals[1]):
+            row = (list(vals[1]) + ["", "", "", ""])[:4]
+            u, s, h, upd = [str(x).strip() for x in row]
+            if u and h:
+                return {"username": u, "salt": s or "wellawaya_salt", "password_hash": h, "updated_at": upd, "source": "sheet"}
+        salt = "wellawaya_salt"
+        pwd_hash = hash_password_sha256(DEFAULT_AUTH_PASS, salt)
+        now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        ws_a.clear()
+        ws_a.update("A1", [["Username", "Salt", "Password_Hash", "Updated_At"], [DEFAULT_AUTH_USER, salt, pwd_hash, now_s]], value_input_option="USER_ENTERED")
+        return {"username": DEFAULT_AUTH_USER, "salt": salt, "password_hash": pwd_hash, "updated_at": now_s, "source": "sheet"}
+    except Exception:
+        if secret_user and secret_hash:
+            return {"username": secret_user, "salt": "", "password_hash": secret_hash, "updated_at": "", "source": "secrets"}
+        return {
+            "username": DEFAULT_AUTH_USER,
+            "salt": "wellawaya_salt",
+            "password_hash": hash_password_sha256(DEFAULT_AUTH_PASS, "wellawaya_salt"),
+            "updated_at": "",
+            "source": "default",
+        }
+
+
+def save_auth_config(username: str, new_password: str) -> tuple[bool, str]:
+    clean_user = str(username or "").strip()
+    if not clean_user:
+        return False, "Username හිස්ව තැබිය නොහැක."
+    if len(new_password) < 4:
+        return False, "Password එක අවම වශයෙන් අකුරු 4 ක්වත් තිබිය යුතුය."
+    salt = hashlib.sha256(f"{clean_user}:{datetime.now().isoformat()}".encode("utf-8")).hexdigest()[:16]
+    pwd_hash = hash_password_sha256(new_password, salt)
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        sh = get_sheet()
+        ws_a = ensure_ws(sh, AUTH_WS_NAME, ["Username", "Salt", "Password_Hash", "Updated_At"], rows=20)
+        ws_a.clear()
+        ws_a.update("A1", [["Username", "Salt", "Password_Hash", "Updated_At"], [clean_user, salt, pwd_hash, now_s]], value_input_option="USER_ENTERED")
+        st.session_state["auth_config"] = {"username": clean_user, "salt": salt, "password_hash": pwd_hash, "updated_at": now_s, "source": "sheet"}
+        return True, "Username & Password Google Sheet එකේ Save වුණා!"
+    except Exception as e:
+        return False, f"Save කිරීමේ දෝෂයක්: {e}"
+
+
+def verify_login_credentials(username: str, password: str, cfg: dict) -> bool:
+    u_in = str(username or "").strip()
+    if u_in != str(cfg.get("username", "")).strip():
+        return False
+    if cfg.get("source") == "secrets":
+        return hmac.compare_digest(hashlib.sha256(password.encode("utf-8")).hexdigest(), str(cfg.get("password_hash", "")).strip())
+    return verify_password_hash(password, str(cfg.get("salt", "")), str(cfg.get("password_hash", "")))
+
+
+def render_password_reset_box(cfg: dict, key_prefix: str = "login"):
+    with st.expander("🔑 Forgot / Reset Password", expanded=False):
+        with st.form(f"{key_prefix}_reset_form"):
+            r_user = st.text_input("Username", value=str(cfg.get("username", DEFAULT_AUTH_USER)), key=f"{key_prefix}_r_user")
+            r_mode = st.radio("Verify Method", ["Recovery PIN", "Current Password"], horizontal=True, key=f"{key_prefix}_r_mode")
+            r_secret = st.text_input("Recovery PIN / Current Password", type="password", key=f"{key_prefix}_r_sec")
+            r_new1 = st.text_input("New Password", type="password", key=f"{key_prefix}_r_new1")
+            r_new2 = st.text_input("Confirm New Password", type="password", key=f"{key_prefix}_r_new2")
+            r_sub = st.form_submit_button("💾 Reset Password", type="primary", use_container_width=True)
+        if r_sub:
+            verified = False
+            if r_mode == "Recovery PIN":
+                verified = hmac.compare_digest(r_secret.strip(), get_reset_pin())
+            else:
+                verified = verify_login_credentials(r_user, r_secret, cfg)
+            if not verified:
+                st.error("❌ Recovery PIN හෝ Current Password වැරදියි.")
+            elif r_new1 != r_new2:
+                st.error("❌ New Password දෙක සමාන නැහැ.")
+            else:
+                ok, msg = save_auth_config(r_user, r_new1)
+                if ok:
+                    st.success(f"✅ {msg}")
+                else:
+                    st.error(f"❌ {msg}")
+
+
+def render_login_screen():
+    st.session_state.setdefault("auth_config", load_auth_config())
+    cfg = st.session_state["auth_config"]
+    st.markdown(
+        """
+        <div class="main-header">
+            <h2>🏫 වැල්ලවාය කලාප අධ්‍යාපන කාර්යාලය</h2>
+            <p style="margin:0;">ගුරු තොරතුරු කළමනාකරණ පද්ධතිය — Login</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    _, mid, _ = st.columns([1, 1.3, 1])
+    with mid:
+        st.subheader("🔐 පද්ධතියට ඇතුළත් වන්න")
+        with st.form("login_form"):
+            in_user = st.text_input("Username", value="", key="login_user_input")
+            in_pass = st.text_input("Password", type="password", value="", key="login_pass_input")
+            login_btn = st.form_submit_button("🔓 Login", type="primary", use_container_width=True)
+        if login_btn:
+            if verify_login_credentials(in_user, in_pass, cfg):
+                st.session_state["authenticated"] = True
+                st.session_state["auth_user"] = in_user.strip()
+                st.rerun()
+            else:
+                st.error("❌ Username හෝ Password වැරදියි.")
+        render_password_reset_box(cfg, key_prefix="login")
+
+
+st.session_state.setdefault("authenticated", False)
+if not st.session_state.get("authenticated"):
+    render_login_screen()
+    st.stop()
 
 
 def normalize_subject_text(val: str) -> str:
@@ -996,55 +1197,6 @@ def get_cached_teacher_artifacts():
     return clean_df, removed_dup_cnt, stats, dups_df
 
 
-def _normalize_service_account_info(raw_info: dict) -> dict:
-    info = dict(raw_info)
-    pk = info.get("private_key", "")
-    if isinstance(pk, str):
-        pk = pk.replace("\r\n", "\n").replace("\\r\\n", "\n").replace("\\n", "\n").strip()
-        if pk and not pk.endswith("\n"):
-            pk += "\n"
-        info["private_key"] = pk
-    return info
-
-
-@st.cache_resource
-def get_client():
-    scopes = [
-        "https://www.googleapis.com/auth/spreadsheets",
-        "https://www.googleapis.com/auth/drive",
-    ]
-    if "gcp_service_account" in st.secrets:
-        info = _normalize_service_account_info(st.secrets["gcp_service_account"])
-        creds = Credentials.from_service_account_info(info, scopes=scopes)
-    else:
-        creds = Credentials.from_service_account_file("credentials.json", scopes=scopes)
-    return gspread.authorize(creds)
-
-
-def get_sheet():
-    return get_client().open(SHEET_NAME)
-
-
-def ensure_ws(sh, title: str, headers: list[str], rows: int = 1500):
-    try:
-        ws = sh.worksheet(title)
-    except gspread.WorksheetNotFound:
-        ws = sh.add_worksheet(title=title, rows=rows, cols=max(26, len(headers) + 2))
-        ws.update("A1", [headers], value_input_option="USER_ENTERED")
-        return ws
-    hdrs = [str(h).strip() for h in ws.row_values(1)]
-    if not hdrs:
-        ws.update("A1", [headers], value_input_option="USER_ENTERED")
-    elif "Birth_Date" not in hdrs and title == TEACHERS_WS_NAME:
-        if "DOB" in hdrs:
-            idx = hdrs.index("DOB")
-            hdrs.insert(idx, "Birth_Date")
-        else:
-            hdrs.append("Birth_Date")
-        ws.update("A1", [hdrs], value_input_option="USER_ENTERED")
-    return ws
-
-
 def _col_letter(col_idx_1based: int) -> str:
     letters = ""
     n = col_idx_1based
@@ -1575,6 +1727,7 @@ if "loaded" not in st.session_state:
         st.session_state["df_cadre"] = c_df
         st.session_state["df_deleted"] = del_df
         st.session_state["lists_dict"] = l_dict
+        st.session_state["auth_config"] = load_auth_config()
         invalidate_teacher_cache()
         st.session_state["loaded"] = True
     except Exception as e:
@@ -1616,6 +1769,11 @@ sidebar_del_cnt = len(st.session_state.get("df_deleted", pd.DataFrame()))
 
 with st.sidebar:
     st.markdown("### 🏫 කාර්යාල පද්ධතිය")
+    st.caption(f"👤 User: **{st.session_state.get('auth_user', DEFAULT_AUTH_USER)}**")
+    if st.button("🚪 Logout", use_container_width=True):
+        st.session_state["authenticated"] = False
+        st.rerun()
+    render_password_reset_box(st.session_state.get("auth_config", load_auth_config()), key_prefix="sidebar")
     nav = st.radio("ප්‍රධාන මෙනුව", NAV_OPTIONS, key="nav")
     st.divider()
     st.caption(f"Sheet: **{SHEET_NAME}** → **{TEACHERS_WS_NAME}** / **{SUMMARY_WS_NAME}**")
