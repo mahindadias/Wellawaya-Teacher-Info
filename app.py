@@ -396,7 +396,22 @@ DEFAULT_LISTS = {
     ],
 }
 
-GENDER_OPTIONS = ["නැත", "ස්ත්‍රී", "පුරුෂ"]
+GENDER_OPTIONS = ["නැත", "මයා", "මිය"]
+_GENDER_ALIAS_MAP = {
+    "මයා": "මයා",
+    "මිය": "මිය",
+    "පුරුෂ": "මයා",
+    "ස්ත්‍රී": "මිය",
+    "නැත": "නැත",
+    "": "නැත",
+}
+
+
+def normalize_gender_option(val: str) -> str:
+    txt = unicodedata.normalize("NFC", str(val or "")).strip()
+    return _GENDER_ALIAS_MAP.get(txt, "නැත")
+
+
 _SCHOOL_ALIAS_MAP = {}
 _EMPTY_NIC_TOKENS = {"", "නැත", "NONE", "NULL", "NAN", "N/A", "NA", "-"}
 
@@ -1335,7 +1350,7 @@ def build_blank_a4_form_html(divisions: list[str], qualifications: list[str], tr
         clean.append("නැත")
         return "".join(f'<span class="chk"><span class="box"></span>{x}</span>' for x in dict.fromkeys(clean))
     div_html = _checks(divisions)
-    gen_html = _checks(["ස්ත්‍රී", "පුරුෂ"])
+    gen_html = _checks(["මයා", "මිය"])
     qual_html = _checks(qualifications)
     tr_html = _checks(transfers)
     return f"""<!DOCTYPE html>
@@ -1746,7 +1761,7 @@ def render_entry_form():
                 "School": clean_school,
                 "Census_No": clean_census,
                 "Teacher_Name": teacher_name.strip(),
-                "Gender": gender,
+                "Gender": normalize_gender_option(gender),
                 "NIC": normalize_nic(nic) or "නැත",
                 "Birth_Date": b_str,
                 "DOB": pension_str or "නැත",
@@ -2095,7 +2110,7 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                 sub_opts_e = ensure_none_first_subjects(lists_dict.get("Subjects", []))
 
                 cur_div = str(edit_rec.get("Division", "නැත")).strip()
-                cur_gen = str(edit_rec.get("Gender", "නැත")).strip()
+                cur_gen = normalize_gender_option(edit_rec.get("Gender", "නැත"))
                 cur_qual = str(edit_rec.get("Qualification", "නැත")).strip()
                 cur_tr = str(edit_rec.get("Transfer_Request", "නැත")).strip()
                 cur_sub = str(edit_rec.get("Appointment_Subject", "නැත")).strip()
@@ -2158,7 +2173,7 @@ elif nav == "🔍 සෙවීම (Search & Pension Year Range)":
                         "School": chosen_sch,
                         "Census_No": resolve_census_no_for_school(chosen_sch, ed_cen, df_schools_s, clean_df),
                         "Teacher_Name": ed_name.strip(),
-                        "Gender": ed_gen,
+                        "Gender": normalize_gender_option(ed_gen),
                         "NIC": normalize_nic(ed_nic) or "නැත",
                         "Birth_Date": b_str,
                         "DOB": calc_pension_date_from_birth_date(ed_bday_d) or str(edit_rec.get("DOB", "")),
